@@ -9,6 +9,12 @@ flux normalization and fit comparison.
 **Beta software** — expect rough edges. Bug reports and feedback are very
 welcome on the [Issues](https://github.com/regiert/sgmviewer/issues) tab.
 
+**AI-assisted development** — a warning: this project was developed with
+AI programming tools (large language models wrote most of the code). It
+is covered by an automated test suite, but AI-generated code can contain
+subtle errors — verify anything you rely on, and please report problems
+on the [Issues](https://github.com/regiert/sgmviewer/issues) tab.
+
 What it does:
 
 - **Catalogue** — indexes every project directory, scan file, detector image
@@ -30,8 +36,38 @@ catalogue lives entirely in a local database file; the server binds to
 - A few hundred MB of disk for the virtual environment and its dependencies
   (numpy, scipy, h5py, xraydb, fastapi, uvicorn, psutil, platformdirs,
   pillow — all installed automatically).
-- Access to the data you want to catalogue: a local copy of the scans, or —
-  on the beamline — the facility archive (the scanner's default data root).
+- Access to the data you want to catalogue: a local copy of the scans
+  (see [Accessing your data with Globus](#accessing-your-data-with-globus)
+  if you need to transfer data from the beamline), or — on the beamline —
+  the facility archive (the scanner's default data root).
+
+## Accessing your data with Globus
+
+Beamline data reaches you through Globus, a research data-transfer
+service. The short version — the
+[step-by-step guide with screenshots](docs/SGM_Globus_Instructions.docx)
+covers every click:
+
+1. **Log in** at <https://app.globus.org>, choosing **Canadian Light
+   Source** as your institution, and sign in with your User Portal
+   username and password. (On a first login you may be asked to
+   confirm the authentication step — continue past it.)
+2. **Find your data**: in the File Manager, use **Search** to find the
+   **CLS Beamline Data** endpoint and open it. You will see the
+   projects/proposals you are associated with in the User Portal. At
+   this point you can download individual files directly.
+3. **Transfer whole datasets**: install
+   [Globus Connect Personal](https://www.globus.org/globus-connect-personal)
+   and give your computer's endpoint a name such as `SGM_Data`. In the
+   File Manager, switch to the **2-pane** view, select your personal
+   endpoint on the right (*Your Collections* → `SGM_Data`), pick a
+   destination folder, tick the files you want and click **Start**.
+   Transfers keep running after you close the browser — you get an
+   email when one completes.
+
+Then point the scanner and server at the folder you transferred into
+(`--data-root`): any structure works, the scanner finds scan directories
+wherever they sit (see [Usage](#usage)).
 
 ## Installation
 
