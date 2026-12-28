@@ -1,0 +1,25 @@
+{
+  "detector": "sdd1",
+  "epoch": "2026-10",
+  "gain_ev_per_ch": 8.691271267144996,
+  "offset_ev": 45.783349128906245,
+  "quad_ev_per_ch2": 0.0035558448102955688,
+  "fwhm0_ev": 127.60516675586979,
+  "fwhm_slope": -10.458548683765022,
+  "threshold_ch": 20,
+  "shelf": 4.649529732471499e-08,
+  "tail_frac": 0.1388011523682882,
+  "tail_slope": -0.19193216141608546,
+  "tail_ch": 2.236481775822881,
+  "noise_decay_ch": 2.649772569672055,
+  "noise_peak_ch": 21.45933230721476,
+  "noise_peak_sigma_ch": 0.30243931413234537,
+  "noise_slow_factor": 5.0,
+  "dead_time_us": 0.0,
+  "notes": {
+    "fit": "Oct 2026 C+N edge soils, free amplitudes per spectrum, 1% floor",
+    "low_energy": "Fitted on Oct 2026 C-edge soils (scripts/lowE_cal_fit.py): lines below 400 eV sit 26 eV lower and are 0.58x as wide as the calibration predicts"
+  },
+  "low_shift_ev": -26.4,
+  "low_width_scale": 0.58
+}

@@ -1,0 +1,23 @@
+__pycache__/
+*.pyc
+
+# local catalogs / build artifacts
+*.db
+*.db-wal
+*.db-shm
+*.egg-info/
+dist/
+build/
+.venv/
+
+# caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# scratch dataset listings (real project IDs - never commit)
+prj*_datasets_*.txt
+
+# working/planning docs stay local; README is the only tracked .md
+*.md
+!README.md

@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sgmviewer"
+version = "0.1.0b1"
+description = "Inventory, dataset viewer and flux normalization for SGM beamline data (gen 1-3)"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+    "numpy",
+    "scipy",
+    "h5py",
+    "xraydb",
+    "fastapi",
+    "uvicorn",
+    "psutil",
+    "platformdirs",
+    "pillow",
+]
+
+[project.urls]
+Repository = "https://github.com/regiert/sgmviewer"
+Issues = "https://github.com/regiert/sgmviewer/issues"
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+
+[project.scripts]
+sgmviewer = "sgmviewer.web:main"
+
+# One distribution, two packages: the app (sgmviewer) and the analysis
+# core (sgmcore) (decision 2026-12-24). sgmcore keeps its import name.
+#
+# Package data is an ALLOW-LIST, never a deny-list: the wheel ships the
+# vendored UI (offline plotly) and the detector calibration config, and
+# nothing else from the package directories. Tests, deployment scripts
+# and any local data files stay out.
+[tool.setuptools.packages.find]
+include = ["sgmviewer*", "sgmcore*"]
+
+[tool.setuptools.package-data]
+sgmviewer = ["static/**/*", "calibration_config.json"]
+sgmcore = ["profiles/*.json"]

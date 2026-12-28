@@ -1,0 +1,30 @@
+{
+  "detector": "sdd3",
+  "epoch": "2026-12",
+  "gain_ev_per_ch": 10.198119545871522,
+  "offset_ev": 4.640580907115646,
+  "quad_ev_per_ch2": 0.0017956317009761302,
+  "fwhm0_ev": 88.03664735106562,
+  "fwhm_slope": 2.039921734820873,
+  "threshold_ch": 23,
+  "shelf": 2.2020222199784791e-07,
+  "tail_frac": 1.9607611174648582e-07,
+  "tail_slope": -0.7650236642152224,
+  "tail_ch": 2.000000001,
+  "noise_decay_ch": 1.4288821253964934,
+  "noise_peak_ch": 23.176379494073775,
+  "noise_peak_sigma_ch": 2.485883357608097,
+  "noise_slow_factor": 5.0,
+  "dead_time_us": 0.0,
+  "peaking_time_us": 2.0,
+  "flat_top_us": 0.5,
+  "pileup_window_us": 0.0,
+  "total_gain": 144.999,
+  "low_shift_ev": 7.591484642177142,
+  "low_width_scale": 1.383582703666851,
+  "icc_broad_ev": 1e-09,
+  "icc_depth_um": 1e-09,
+  "notes": {
+    "fit": "2026-12-08 prj41B15111 BSC_40_N_1_fe_l3l2_fine stack (dataset 410265); 17 windows 697-744.5 eV; clean anchors (2E harmonics + PUE1_O); threshold_ch 15->23 (hardware cutoff: ch<23 zero, flux-proportional pedestal from ch23; also present in 2026-11 data); low_shift/low_width freed in fit; full-sum chi2/dof 201->6.6, C_Ka/N_Ka no longer forced to zero"
+  }
+}

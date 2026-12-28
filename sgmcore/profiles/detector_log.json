@@ -1,0 +1,307 @@
+[
+ {
+  "epoch": "2026-10",
+  "valid_from": "2026-10-30",
+  "dataset": "prj42G15188 raw/2026-10-30 (soil C/N K-edge)",
+  "conditions": {
+   "sdd_distance_mm": 35,
+   "sample_incidence_deg": 45,
+   "i0_position": "downstream of V aperture, upstream of focusing optics",
+   "dead_time_correction": "none (low-energy operation; fast channel too noisy)",
+   "rate_control": "V aperture sets the average count rate to 25-50 kcps per map"
+  },
+  "fit_quality": {},
+  "detectors": {
+   "sdd1": {
+    "gain_ev_per_ch": 8.691271267144996,
+    "offset_ev": 45.783349128906245,
+    "quad_ev_per_ch2": 0.0035558448102955688,
+    "fwhm0_ev": 127.60516675586979,
+    "fwhm_slope": -10.458548683765022,
+    "threshold_ch": 20,
+    "tail_frac": 0.1388011523682882,
+    "energy_at_ch": {
+     "30": 309.72174747252217,
+     "60": 580.06066647467,
+     "120": 1139.940066454562
+    }
+   },
+   "sdd2": {
+    "gain_ev_per_ch": 9.52613011225213,
+    "offset_ev": -13.01717541384819,
+    "quad_ev_per_ch2": -0.000427149861318318,
+    "fwhm0_ev": 52.496684091173066,
+    "fwhm_slope": 11.75605530008841,
+    "threshold_ch": 25,
+    "tail_frac": 0.0011627437901144512,
+    "energy_at_ch": {
+     "30": 272.3822930785292,
+     "60": 557.0128918205336,
+     "120": 1123.9674800534235
+    }
+   },
+   "sdd3": {
+    "gain_ev_per_ch": 10.178884924677165,
+    "offset_ev": 8.987058435501085,
+    "quad_ev_per_ch2": -0.004883197622039973,
+    "fwhm0_ev": 85.06844581797976,
+    "fwhm_slope": -5.519750825997771,
+    "threshold_ch": 20,
+    "tail_frac": 0.7996646091946865,
+    "energy_at_ch": {
+     "30": 309.95872831598007,
+     "60": 602.1406424767871,
+     "120": 1160.1352036393853
+    }
+   },
+   "sdd4": {
+    "gain_ev_per_ch": 9.382103797200052,
+    "offset_ev": 8.879456665204607,
+    "quad_ev_per_ch2": 0.009664576931434209,
+    "fwhm0_ev": 80.29275634247601,
+    "fwhm_slope": 1.1572539091738168,
+    "threshold_ch": 14,
+    "tail_frac": 0.799945971299789,
+    "energy_at_ch": {
+     "30": 299.040689819497,
+     "60": 606.598161450371,
+     "120": 1273.9018201418635
+    }
+   }
+  }
+ },
+ {
+  "epoch": "2026-11",
+  "valid_from": "2026-11-28",
+  "dataset": "prj42G15231 raw/2026-11-28 (barley/wheat XRF maps, 410-1320 eV)",
+  "conditions": {
+   "sdd_distance_mm": 35,
+   "sample_incidence_deg": 45,
+   "i0_position": "downstream of V aperture, upstream of focusing optics",
+   "dead_time_correction": "none (low-energy operation; fast channel too noisy)",
+   "rate_control": "V aperture sets the average count rate to 25-50 kcps per map",
+   "electronics_2026-11-29": {
+    "common": {
+     "flat_top_us": 0.5,
+     "mca_channels": 256,
+     "gate": "off",
+     "time_window_ms": 24,
+     "hv_set_V": -135.0,
+     "tec_set_K": 238.0
+    },
+    "sdd1": {
+     "software_label": "sdd3",
+     "peaking_time_us": 0.8,
+     "peak_threshold_pct": 8.996,
+     "total_gain": 140.0,
+     "hv_V": -134.0,
+     "tec_K": 237.6,
+     "board_C": 42,
+     "error": "0x90"
+    },
+    "sdd2": {
+     "software_label": "sdd2",
+     "peaking_time_us": 2.0,
+     "peak_threshold_pct": 6.005,
+     "total_gain": 144.999,
+     "hv_V": -134.0,
+     "tec_K": 237.3,
+     "board_C": 40,
+     "error": "0x80"
+    },
+    "sdd3": {
+     "software_label": "sdd1",
+     "peaking_time_us": 2.0,
+     "peak_threshold_pct": 6.005,
+     "total_gain": 144.999,
+     "hv_V": -133.5,
+     "tec_K": 237.4,
+     "board_C": 44,
+     "error": "0x00"
+    },
+    "sdd4": {
+     "software_label": "sdd4",
+     "peaking_time_us": 2.0,
+     "peak_threshold_pct": 6.005,
+     "total_gain": 144.999,
+     "hv_V": -135.0,
+     "tec_K": 237.7,
+     "board_C": 43,
+     "error": "0x90"
+    }
+   },
+   "fit": "harmonic elastic-peak anchors + 6 energies; chi2/dof 1.1-1.7 with 2% floor"
+  },
+  "fit_quality": {},
+  "detectors": {
+   "sdd1": {
+    "gain_ev_per_ch": 10.828014744786177,
+    "offset_ev": -54.262687010700624,
+    "quad_ev_per_ch2": -2.903636755833993e-08,
+    "fwhm0_ev": 94.32261757292233,
+    "fwhm_slope": 3.6214845185684696,
+    "threshold_ch": 23,
+    "tail_frac": 0.000780831348046633,
+    "energy_at_ch": {
+     "30": 270.5777292001539,
+     "60": 595.4180931455469,
+     "120": 1245.0986642399478
+    }
+   },
+   "sdd2": {
+    "gain_ev_per_ch": 10.186659791000336,
+    "offset_ev": -37.81784869984386,
+    "quad_ev_per_ch2": -2.0699824657303774e-05,
+    "fwhm0_ev": 77.12575605249208,
+    "fwhm_slope": 2.4392955322103798,
+    "threshold_ch": 15,
+    "tail_frac": 2.3449632360665094e-09,
+    "energy_at_ch": {
+     "30": 267.7633151879747,
+     "60": 573.3072193914101,
+     "120": 1184.2832487451315
+    }
+   },
+   "sdd3": {
+    "gain_ev_per_ch": 8.79862195937128,
+    "offset_ev": 52.222782337162585,
+    "quad_ev_per_ch2": 0.0071919059243242085,
+    "fwhm0_ev": 56.34044183832969,
+    "fwhm_slope": 5.097474511456524,
+    "threshold_ch": 15,
+    "tail_frac": 1.9607611174648582e-07,
+    "energy_at_ch": {
+     "30": 322.6541564501928,
+     "60": 606.0309612270065,
+     "120": 1211.620862771985
+    }
+   },
+   "sdd4": {
+    "gain_ev_per_ch": 11.252126911850413,
+    "offset_ev": -42.918174686193865,
+    "quad_ev_per_ch2": -0.0004871289558044611,
+    "fwhm0_ev": 63.29432738868616,
+    "fwhm_slope": 2.870954030597645,
+    "threshold_ch": 15,
+    "tail_frac": 0.14679443517833568,
+    "energy_at_ch": {
+     "30": 294.2072166090945,
+     "60": 630.4557757839348,
+     "120": 1300.3223977722714
+    }
+   }
+  }
+ },
+ {
+  "epoch": "2026-12",
+  "valid_from": "2026-12-01",
+  "dataset": "prj41B15111 raw/2026-12-08 182145_BSC_40_N_1_fe_l3l2_fine_stack (410265)",
+  "conditions": {
+   "sdd_distance_mm": 35,
+   "sample_incidence_deg": 45,
+   "i0_position": "downstream of V aperture, upstream of focusing optics",
+   "dead_time_correction": "none (low-energy operation; fast channel too noisy)",
+   "fit": "re-derived from the 2026-12-08 Fe L-edge stack (dataset 410265, 264 energies 695-745 eV, 17 analysis windows). sdd1/2/4: calibration+resolution only (stage-2 line-shape params ran to bounds absorbing pedestal - not physical). sdd3: threshold_ch 15->23 (hardware cutoff at ch23, present since 2026-11) plus clean 2E/PUE1_O anchors. Validation vs 2026-11 on the same data: full-sum chi2/dof sdd1 75->1.9, sdd2 10.8->3.9, sdd3 201->6.6, sdd4 13.4->4.0; O-peak data/model 1.0 on all four; O-region extra component gone."
+  },
+  "fit_quality": {
+   "sdd1": {
+    "full_sum_chi2_dof": [
+     75.5,
+     1.93
+    ],
+    "window_chi2_total": [
+     142296,
+     4239
+    ]
+   },
+   "sdd2": {
+    "full_sum_chi2_dof": [
+     10.8,
+     3.86
+    ],
+    "window_chi2_total": [
+     26254,
+     6487
+    ]
+   },
+   "sdd3": {
+    "full_sum_chi2_dof": [
+     201.1,
+     6.6
+    ],
+    "window_chi2_total": [
+     357086,
+     5105
+    ]
+   },
+   "sdd4": {
+    "full_sum_chi2_dof": [
+     13.4,
+     3.95
+    ],
+    "window_chi2_total": [
+     19547,
+     6475
+    ]
+   }
+  },
+  "detectors": {
+   "sdd1": {
+    "gain_ev_per_ch": 11.087471942904273,
+    "offset_ev": -37.68710619984882,
+    "quad_ev_per_ch2": -0.005093499763303818,
+    "fwhm0_ev": 74.78312144236757,
+    "fwhm_slope": 1.0917875915391826,
+    "threshold_ch": 23,
+    "tail_frac": 0.000780831348046633,
+    "energy_at_ch": {
+     "30": 290.3529023003059,
+     "60": 609.2246112265138,
+     "120": 1219.4631303570889
+    }
+   },
+   "sdd2": {
+    "gain_ev_per_ch": 10.493872074571039,
+    "offset_ev": -35.65190321731527,
+    "quad_ev_per_ch2": -0.0023826513510416315,
+    "fwhm0_ev": 88.91961929007434,
+    "fwhm_slope": -0.16077739933340945,
+    "threshold_ch": 15,
+    "tail_frac": 2.3449632360665094e-09,
+    "energy_at_ch": {
+     "30": 277.0198728038784,
+     "60": 585.4028763931972,
+     "120": 1189.3025662762097
+    }
+   },
+   "sdd3": {
+    "gain_ev_per_ch": 10.198119545871522,
+    "offset_ev": 4.640580907115646,
+    "quad_ev_per_ch2": 0.0017956317009761302,
+    "fwhm0_ev": 88.03664735106562,
+    "fwhm_slope": 2.039921734820873,
+    "threshold_ch": 23,
+    "tail_frac": 1.9607611174648582e-07,
+    "energy_at_ch": {
+     "30": 312.20023581413983,
+     "60": 622.9920277829211,
+     "120": 1254.2720229057547
+    }
+   },
+   "sdd4": {
+    "gain_ev_per_ch": 11.63806103263245,
+    "offset_ev": -37.98909939983205,
+    "quad_ev_per_ch2": -0.004316592543311762,
+    "fwhm0_ev": 74.24033040923824,
+    "fwhm_slope": 0.9832356630828974,
+    "threshold_ch": 15,
+    "tail_frac": 0.14679443517833568,
+    "energy_at_ch": {
+     "30": 307.2677982901609,
+     "60": 644.7548294021926,
+     "120": 1296.4192918923727
+    }
+   }
+  }
+ }
+]

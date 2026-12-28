@@ -1,0 +1,617 @@
+"""Serpentine stream shift: one measured lag per scan, value-space resample.
+
+The stage rasters a map in serpentine order and acquisition timing makes
+the recorded count stream lag the true stage trajectory by a constant
+number of samples K per scan (414960: K = +3.75, 414192: K = -1.125 - even
+the sign differs). The correction resamples each detector's per-point value
+stream before binning: corr[m] = z[m + K] (integer) or the lerp blend
+(fractional, a request-time option). These tests pin the viewer-side
+integration against synthetic serpentine stacks whose recordings are the
+field sampled K stream samples back: the estimator recovers a known lag,
+the summary/single/RGB paths realign the stripe, the cluster overlay
+resamples its label stream, the gates (non-serpentine, search-range
+saturation) refuse rather than under-correct, and the user's nudge offset
+(soff) fine-tunes the resample without touching the estimate. The
+resampling/estimation math itself is pinned in sgmcore's
+test_streamshift.py.
+"""
+import os
+
+import numpy as np
+import pytest
+from sgmcore import streamshift as ss
+
+from sgmviewer import viewer
+from sgmviewer.viewer import ScanInfo, UnsupportedScan
+
+STEP = 0.01          # mm, synthetic point spacing
+STRIPE_COL = 6       # stripe column of the field
+AMP = 100.0          # stripe intensity (background 1.0)
+OLD = 1_700_000_000.0           # eV-dir mtime far in the past: "stable"
+
+
+# --------------------------------------------------------------------------- #
+# synthetic stacks
+# --------------------------------------------------------------------------- #
+
+class _FakeProfile:
+    """10 eV per channel, zero offset: channel_of(ev) = ev / 10."""
+
+    def channel_of(self, ev):
+        return np.asarray(ev, dtype=float) / 10.0
+
+    def energy_of(self, channel):
+        return 10.0 * np.asarray(channel, dtype=float)
+
+
+def _row_order(nr, nc, serpentine):
+    """Acquisition order: serpentine alternates the travel direction per
+    row, a non-serpentine raster goes left to right everywhere."""
+    order = []
+    for r in range(nr):
+        if not serpentine or r % 2 == 0:
+            cols = range(nc)
+        else:
+            cols = range(nc - 1, -1, -1)
+        order.extend((r, c) for c in cols)
+    return order
+
+
+def _serpentine_xy(nr, nc, serpentine=True):
+    xs, ys = [], []
+    for r, c in _row_order(nr, nc, serpentine):
+        xs.append(c * STEP)
+        ys.append(r * STEP)
+    return np.asarray(xs), np.asarray(ys)
+
+
+def _lagged_field(nr, nc, order, lag, field="stripe"):
+    """Recorded count stream for stream lag ``lag`` (integer samples):
+    the recording at stream index j was emitted while the stage sat at
+    position p[j - lag], so z[j] = field(position j - lag); recordings
+    with no earlier position stay at the background and the correction
+    drops them. field: "stripe" = a spike at STRIPE_COL, "step" = a
+    half-plane edge at nc // 2 (the SSE landscape is monotone in the
+    alignment offset - a clipped edge still reads as misaligned, which
+    the saturation gate relies on)."""
+    n = len(order)
+    k = int(round(lag))
+    z = np.full(n, 1.0)
+    for j in range(n):
+        src = j - k
+        if 0 <= src < n:
+            _r, c = order[src]
+            hit = (c >= nc // 2) if field == "step" else (c == STRIPE_COL)
+            z[j] = AMP if hit else 1.0
+    return z
+
+
+def _stack(tmp_path, monkeypatch, nr=10, nc=12, energies=(500.0, 500.5),
+           det="sdd3", serpentine=True, lag=0.0, field="stripe"):
+    """A fake stack directory: one ``<E>_ee eV`` subdir per energy, each
+    with a bin file per detector whose per-point counts are the lagged
+    field. Geometry comes from a monkeypatched get_xy (the fake bins
+    have no h5)."""
+    dets = [det] if isinstance(det, str) else list(det)
+    x, y = _serpentine_xy(nr, nc, serpentine)
+    monkeypatch.setattr(viewer, "get_xy", lambda info: (x, y))
+    monkeypatch.setattr(
+        viewer, "calibration_for",
+        lambda info: {d: {"profile": _FakeProfile(), "era": "current",
+                          "epoch": "test", "gain": 10.0, "offset": 0.0,
+                          "position": "test"} for d in dets})
+    order = _row_order(nr, nc, serpentine)
+    vals = np.rint(_lagged_field(nr, nc, order, lag, field)).astype(np.uint32)
+    # non-uniform pixel columns: consumers that subtract a flat background
+    # from side channels (the RGB path, bg=6) would cancel an all-columns
+    # equal raster to exactly zero; channels 10-11 (the fake profile's ROI
+    # window for a (100, 110) eV cut) carry double counts so the ROI signal
+    # survives any background convention
+    pat = np.ones(viewer.SDD_PIXELS)
+    pat[10:12] = 2.0
+    arr = np.rint(vals[:, None] * pat[None, :]).astype(np.uint32)
+    for ev in energies:
+        d = tmp_path / f"{int(ev)}_{int(round((ev % 1) * 100)):02d}eV"
+        d.mkdir()
+        for det_name in dets:
+            arr.tofile(str(d / f"{det_name}_0.bin"))
+    return ScanInfo(path=str(tmp_path), kind="stack", h5_file=None,
+                    completed_energies=list(energies), detectors=dets)
+
+
+def _stripe_content_grid(g):
+    """argmax column of every display row (NaN-safe)."""
+    filled = np.where(np.isfinite(g), g, -np.inf)
+    return np.argmax(filled, axis=1)
+
+
+@pytest.fixture(autouse=True)
+def _clean_caches():
+    """Deterministic process state: every test starts with empty caches
+    (tmp_path keeps the keys apart anyway)."""
+    def drop():
+        viewer._STREAMSHIFT_CACHE.clear()
+        viewer._xas_cache.clear()
+        viewer._xas_base_cache.clear()
+        viewer._CLUSTER_MEM.clear()
+        viewer._bin_cache.clear()
+        viewer._bin_cache_bytes = 0
+    drop()
+    yield
+    drop()
+
+
+# --------------------------------------------------------------------------- #
+# the estimator: known lags, pooling, gates, persistence
+# --------------------------------------------------------------------------- #
+
+def test_estimate_recovers_positive_lag(tmp_path, monkeypatch):
+    # 414960-like: recordings lag the trajectory by K = +4 samples; the
+    # zigzag is 2K = 8 cols, inside the +-12 search range
+    info = _stack(tmp_path, monkeypatch, lag=4.0)
+    est = viewer.estimate_stream_shift(info, det="sdd3")
+    assert est["applied"] and est["serpentine"]
+    assert est["lag"] == pytest.approx(4.0)
+    assert est["lag_samples"] == est["lag"] == est["delta_cols"]
+    assert est["n_rows"] == 10 and est["n_cols"] == 12
+    assert est["n_energies"] == 2 and est["pooled_energies"] == 2
+    assert est["n_applied"] == 2
+    assert est["spread"] == pytest.approx(0.0)   # identical energies
+    assert est["delta_mm"] == pytest.approx(4.0 * STEP)
+    assert est["version"] == viewer._STREAMSHIFT_VERSION
+    assert est["scan"] and est["det"] == "sdd3"
+
+
+def test_estimate_recovers_negative_lag(tmp_path, monkeypatch):
+    # 414192-like: the lag (and the measured zigzag) flips sign
+    info = _stack(tmp_path, monkeypatch, lag=-1.0)
+    est = viewer.estimate_stream_shift(info, det="sdd3")
+    assert est["applied"] and est["serpentine"]
+    assert est["lag"] == pytest.approx(-1.0)
+    assert est["delta_mm"] == pytest.approx(-STEP)
+    assert est["pooled_energies"] == 2
+
+
+def test_estimate_cached_hit_is_identical(tmp_path, monkeypatch):
+    info = _stack(tmp_path, monkeypatch, lag=4.0)
+    first = viewer.estimate_stream_shift(info, det="sdd3")
+    second = viewer.estimate_stream_shift(info, det="sdd3")
+    assert second["cached"]
+    assert second["lag"] == first["lag"]
+    assert second["energy_lags"] == first["energy_lags"]
+    assert second["source"] == first["source"]
+
+
+def test_estimate_persists_and_revalidates(tmp_path, monkeypatch):
+    # under a raw/ ancestor the estimate persists as one JSON per
+    # scan+detector, validated by the probed files' (mtime, size)
+    # fingerprint: a restart is served from disk, a changed detector file
+    # is re-measured
+    scan = tmp_path / "SGM" / "raw" / "2026-01-01" / "100000_stack"
+    scan.mkdir(parents=True)
+    info = _stack(scan, monkeypatch, lag=4.0)
+    for d in scan.iterdir():
+        os.utime(d, (OLD, OLD))
+    est = viewer.estimate_stream_shift(info, det="sdd3")
+    assert est["applied"]
+    p = os.path.join(viewer._preprocessed_dir(info), "streamshift",
+                     "100000_stack__sdd3.json")
+    assert os.path.exists(p)
+
+    viewer._STREAMSHIFT_CACHE.clear()
+    viewer._bin_cache.clear()
+    est2 = viewer.estimate_stream_shift(info, det="sdd3")
+    assert est2["cached"] and est2["lag"] == pytest.approx(4.0)
+
+    binf = next(os.path.join(d.path, "sdd3_0.bin")
+                for d in os.scandir(info.path) if d.is_dir())
+    os.utime(binf, (OLD + 1000, OLD + 1000))   # fingerprint changes
+    viewer._STREAMSHIFT_CACHE.clear()
+    est3 = viewer.estimate_stream_shift(info, det="sdd3")
+    assert not est3["cached"] and est3["lag"] == pytest.approx(4.0)
+
+
+def test_estimate_probe_cap_spreads_energies(tmp_path, monkeypatch):
+    energies = tuple(500.0 + 0.1 * i for i in range(30))
+    info = _stack(tmp_path, monkeypatch, energies=energies, lag=4.0)
+    probes = viewer._streamshift_probes(info, "sdd3")
+    assert len(probes) == viewer._STREAMSHIFT_ENERGY_CAP
+    est = viewer.estimate_stream_shift(info, det="sdd3")
+    assert est["applied"] and est["lag"] == pytest.approx(4.0)
+    assert est["n_energies"] == viewer._STREAMSHIFT_ENERGY_CAP
+
+
+def test_estimate_non_serpentine_not_applied(tmp_path, monkeypatch):
+    info = _stack(tmp_path, monkeypatch, serpentine=False, lag=2.0)
+    est = viewer.estimate_stream_shift(info, det="sdd3")
+    assert not est["applied"] and not est["serpentine"]
+    assert "serpentine" in (est["note"] or "")
+    assert est["lag"] is None and est["n_applied"] == 0
+
+
+def test_estimate_range_saturation_not_applied(tmp_path, monkeypatch):
+    # a zigzag of 2K = 16 cols exceeds the +-12 search range: the pairs
+    # pin at the range edge and the estimate is refused instead of applied
+    # as a clipped lower bound (the v3 under-correction that left banding)
+    info = _stack(tmp_path, monkeypatch, nr=10, nc=34, lag=8.0, field="step")
+    est = viewer.estimate_stream_shift(info, det="sdd3")
+    assert not est["applied"] and est["serpentine"]
+    assert "range" in (est["note"] or "")
+    # every probed energy pinned at the range edge (the refusal criterion)
+    assert all(r["edge_frac"] == pytest.approx(1.0)
+               for r in est["energy_lags"])
+
+
+def test_estimate_missing_detector_raises(tmp_path, monkeypatch):
+    info = _stack(tmp_path, monkeypatch)
+    with pytest.raises(UnsupportedScan):
+        viewer.estimate_stream_shift(info, det="sdd9")
+
+
+# --------------------------------------------------------------------------- #
+# get_xas: the correction resamples the cached integrated stream
+# --------------------------------------------------------------------------- #
+
+def test_summary_shift_aligns_stripe(tmp_path, monkeypatch):
+    info = _stack(tmp_path, monkeypatch, lag=4.0)
+    plain = viewer.get_xas(info, xrf_roi=(100.0, 110.0), bins=64)
+    shifted = viewer.get_xas(info, xrf_roi=(100.0, 110.0), bins=64,
+                             shift_dets=["sdd3"])
+    # intensities are scalar sums: translation-invariant, never change
+    assert (shifted["intensities"]["sdd3"] == plain["intensities"]["sdd3"])
+    g_plain, _ = plain["_grids"]["sdd3"]
+    g_shift, _ = shifted["_grids"]["sdd3"]
+    assert g_shift.shape == g_plain.shape
+    # uncorrected: interior display rows alternate stripe 10 / 2
+    cols_plain = _stripe_content_grid(g_plain)
+    assert set(cols_plain[1:-2].tolist()) == {STRIPE_COL - 4, STRIPE_COL + 4}
+    # corrected: every display row's stripe lands back on the field column
+    cols_shift = _stripe_content_grid(g_shift)
+    assert np.all(cols_shift == STRIPE_COL)
+    # the report describes the scan-wide treatment
+    rep = shifted["shift"]["sdd3"]
+    assert rep["applied"] and not rep["fractional"]
+    assert rep["lag"] == pytest.approx(4.0)
+    assert rep["n_energies"] == 2 and rep["pooled_energies"] == 2
+    assert rep["n_applied"] == 2
+    assert rep["delta_mm"] == pytest.approx(4.0 * STEP)
+    assert rep["n_rows"] == 10 and rep["n_cols"] == 12
+    # without a shift request there is no shift report
+    assert not plain.get("shift")
+
+
+def test_summary_shift_not_applied_is_identical_to_plain(tmp_path,
+                                                         monkeypatch):
+    # the correction re-positions the map, it never re-scales it: with no
+    # lag applied (non-serpentine raster) the shifted summary must be
+    # exactly the plain one
+    info = _stack(tmp_path, monkeypatch, serpentine=False, lag=2.0)
+    plain = viewer.get_xas(info, xrf_roi=(100.0, 110.0), bins=64)
+    shifted = viewer.get_xas(info, xrf_roi=(100.0, 110.0), bins=64,
+                             shift_dets=["sdd3"])
+    rep = shifted["shift"]["sdd3"]
+    assert not rep["applied"] and rep["note"]
+    g_plain, _ = plain["_grids"]["sdd3"]
+    g_shift, _ = shifted["_grids"]["sdd3"]
+    np.testing.assert_allclose(g_shift, g_plain, rtol=1e-5, atol=1e-5,
+                               equal_nan=True)
+
+
+def test_summary_shift_unknown_detector_raises(tmp_path, monkeypatch):
+    info = _stack(tmp_path, monkeypatch)
+    with pytest.raises(UnsupportedScan):
+        viewer.get_xas(info, xrf_roi=(100.0, 110.0), shift_dets=["sdd9"])
+
+
+def test_fractional_is_a_request_time_option(tmp_path, monkeypatch):
+    # the estimate never changes with the fractional flag - only the
+    # resample does. On an integer-lag raster the lerp at integer
+    # positions equals the index shift, so the grids agree.
+    info = _stack(tmp_path, monkeypatch, lag=4.0)
+    a = viewer.get_xas(info, xrf_roi=(100.0, 110.0), bins=64,
+                       shift_dets=["sdd3"])
+    b = viewer.get_xas(info, xrf_roi=(100.0, 110.0), bins=64,
+                       shift_dets=["sdd3"], fractional=True)
+    assert not a["shift"]["sdd3"]["fractional"]
+    assert b["shift"]["sdd3"]["fractional"]
+    assert a["shift"]["sdd3"]["lag"] == b["shift"]["sdd3"]["lag"]
+    ga, _ = a["_grids"]["sdd3"]
+    gb, _ = b["_grids"]["sdd3"]
+    np.testing.assert_allclose(ga, gb, rtol=1e-5, atol=1e-5, equal_nan=True)
+
+
+def test_shift_apply_blends_at_fractional_lag(tmp_path, monkeypatch):
+    # a fractional lag blends the two recordings bounding each position
+    # (corr[m] = lerp(z, m + 3.5)); the integer path takes the nearest
+    info = _stack(tmp_path, monkeypatch, lag=4.0)
+    monkeypatch.setattr(
+        viewer, "estimate_stream_shift",
+        lambda info, det: {"applied": True, "lag": 3.5, "serpentine": True,
+                           "note": None,
+                           "version": viewer._STREAMSHIFT_VERSION})
+    z = np.arange(10, dtype=float)
+    zc, rep = viewer._shift_apply(info, "sdd3", z, fractional=True)
+    assert rep["fractional"]
+    np.testing.assert_allclose(zc[:6], [3.5, 4.5, 5.5, 6.5, 7.5, 8.5])
+    assert not np.isfinite(zc[6:]).any()  # tail uncovered by the lag
+    zi, rep_i = viewer._shift_apply(info, "sdd3", z, fractional=False)
+    assert not rep_i["fractional"]
+    np.testing.assert_allclose(zi[:6], [4, 5, 6, 7, 8, 9])
+
+
+def test_composite_summary_shift_per_detector(tmp_path, monkeypatch):
+    info = _stack(tmp_path, monkeypatch, det=["sdd1", "sdd3"], lag=4.0)
+    out = viewer.get_composite_summary(info, view="sum",
+                                       xrf_roi=(100.0, 110.0), bins=64,
+                                       shift=True)
+    rep = out["shift"]
+    assert set(rep) == {"sdd1", "sdd3"}
+    assert all(r["applied"] and r["lag"] == pytest.approx(4.0)
+               for r in rep.values())
+    g = out["grid"]
+    # stripe back on the field column
+    assert np.all(_stripe_content_grid(g) == STRIPE_COL)
+    # never dims: the correction re-positions counts, it does not drop an
+    # energy's worth of them (the v4 accumulator bug class)
+    plain = viewer.get_composite_summary(info, view="sum",
+                                         xrf_roi=(100.0, 110.0), bins=64)
+    assert np.nanmax(g) >= np.nanmax(plain["grid"])
+    # without shift there is no shift report
+    assert not plain.get("shift")
+
+
+# --------------------------------------------------------------------------- #
+# single-energy and RGB paths resample the same stream
+# --------------------------------------------------------------------------- #
+
+def test_single_map_shift(tmp_path, monkeypatch):
+    info = _stack(tmp_path, monkeypatch, lag=4.0)
+    out = viewer.get_single_map(info, "sdd3", ev=500.0,
+                                xrf_roi=(100.0, 110.0), bg=0, shift=True)
+    assert np.all(_stripe_content_grid(out["grid"]) == STRIPE_COL)
+    rep = out["shift"]
+    assert rep["applied"] and rep["lag"] == pytest.approx(4.0)
+    # without shift: the uncorrected zigzag raster and no report
+    raw = viewer.get_single_map(info, "sdd3", ev=500.0,
+                                xrf_roi=(100.0, 110.0), bg=0)
+    assert raw.get("shift") is None
+    cols_raw = _stripe_content_grid(raw["grid"])
+    assert set(cols_raw[1:-2].tolist()) == {STRIPE_COL - 4, STRIPE_COL + 4}
+
+
+def test_rgb_map_shift_shares_lag_across_channels(tmp_path, monkeypatch):
+    info = _stack(tmp_path, monkeypatch, lag=4.0)
+    ch = [{"line": "O_Ka", "roi": (100.0, 110.0)} for _ in range(3)]
+    out = viewer.get_rgb_map(info, "sdd3", ch, bins=64, shift=True)
+    g = out["grid"]                       # (3, ny, nx)
+    assert g.shape[0] == 3
+    for ci in range(3):
+        # all three channels share the geometry and the one scan-wide lag
+        assert np.all(_stripe_content_grid(g[ci]) == STRIPE_COL)
+    assert set(out["shift"]) == {"sdd3"}
+    assert out["shift"]["sdd3"]["applied"]
+
+
+# --------------------------------------------------------------------------- #
+# the cluster overlay follows the intensity map's resample
+# --------------------------------------------------------------------------- #
+
+def test_cluster_shift_resamples_label_stream(tmp_path, monkeypatch):
+    # the cached label stream is resampled with the scan-wide lag
+    # (integer - labels are categorical) before gridding; the cluster
+    # cache token stays raw, so the correction is display-time only
+    info = _stack(tmp_path, monkeypatch, nr=10, nc=12,
+                  energies=(500.0, 500.5, 501.0), lag=2.0)
+    n = 120
+    X = np.zeros((n, 3))                  # N x E: two clear pixel groups
+    X[:60, 0] = 10.0
+    X[60:, 1] = 10.0
+    X[:, 2] = 5.0
+    monkeypatch.setattr(
+        viewer, "_stack_cluster_features",
+        lambda info, det, eroi: (X, [500.0, 500.5, 501.0],
+                                 [1.0, 1.0, 1.0], n))
+    monkeypatch.setattr(
+        viewer, "estimate_stream_shift",
+        lambda info, det: {"applied": True, "lag": 2.0, "serpentine": True,
+                           "note": None,
+                           "version": viewer._STREAMSHIFT_VERSION})
+    calls = []
+    real_grid = viewer._label_grid
+
+    def spy(x, y, labels, k, **kw):
+        calls.append(np.asarray(labels).copy())
+        return real_grid(x, y, labels, k, **kw)
+
+    monkeypatch.setattr(viewer, "_label_grid", spy)
+
+    out_plain = viewer.run_cluster(info, "sdd3", k=2, shift=False)
+    assert len(calls) == 1
+    calls.clear()
+    out_shift = viewer.run_cluster(info, "sdd3", k=2, shift=True)
+    # two griddings: the raw labels, then the resampled stream
+    assert len(calls) == 2
+    lab = ss.resample_stream(calls[0].astype(float), 2.0)
+    expected = np.where(np.isfinite(lab), lab, -1.0)
+    np.testing.assert_array_equal(calls[1], expected)
+    # the token is shift-independent: the cache stays raw
+    assert out_plain["key"] == out_shift["key"]
+    assert out_shift["shift"]["applied"] and out_shift["shift"]["lag"] \
+        == pytest.approx(2.0)
+
+
+# --------------------------------------------------------------------------- #
+# the nudge offset: a user fine-tune on top of the measured lag
+# --------------------------------------------------------------------------- #
+
+def test_shift_apply_offset_nudges_resample(tmp_path, monkeypatch):
+    # the offset is added to the measured lag before resampling; the
+    # estimate (and its cache) never changes. Fractional: lag 4 + 0.25 ->
+    # corr[m] = lerp(z, m + 4.25); integer: round(4.25) = 4.
+    info = _stack(tmp_path, monkeypatch, lag=4.0)
+    z = np.arange(10, dtype=float)
+    zc, rep = viewer._shift_apply(info, "sdd3", z, fractional=True,
+                                  offset=0.25)
+    assert rep["offset"] == pytest.approx(0.25)
+    assert rep["lag"] == pytest.approx(4.0)          # measured lag kept
+    np.testing.assert_allclose(zc[:5], [4.25, 5.25, 6.25, 7.25, 8.25])
+    assert not np.isfinite(zc[5:]).any()             # tail uncovered
+    zi, rep_i = viewer._shift_apply(info, "sdd3", z, fractional=False,
+                                    offset=0.25)
+    assert rep_i["offset"] == pytest.approx(0.25)
+    np.testing.assert_allclose(zi[:5], [4, 5, 6, 7, 8])
+    # no offset: unchanged behaviour
+    z0, rep0 = viewer._shift_apply(info, "sdd3", z, fractional=True)
+    assert rep0["offset"] == 0.0
+    np.testing.assert_allclose(z0[:4], [4.0, 5.0, 6.0, 7.0])
+
+
+def test_shift_offset_is_clamped(tmp_path, monkeypatch):
+    # a nudge can never leave the estimator's own search range, and a
+    # non-finite value (NaN in the query string) must not poison the grid
+    info = _stack(tmp_path, monkeypatch, lag=4.0)
+    z = np.arange(10, dtype=float)
+    _, rep = viewer._shift_apply(info, "sdd3", z, offset=100.0)
+    assert rep["offset"] == viewer.MAX_SHIFT_OFFSET
+    _, rep = viewer._shift_apply(info, "sdd3", z, offset=-1e9)
+    assert rep["offset"] == -viewer.MAX_SHIFT_OFFSET
+    _, rep = viewer._shift_apply(info, "sdd3", z, offset=float("nan"))
+    assert rep["offset"] == 0.0
+
+
+def test_summary_shift_offset_cancels_and_caches_apart(tmp_path,
+                                                       monkeypatch):
+    # nudging by the negative of the measured lag reproduces the uncorrected
+    # grid exactly, and every offset is its own cache entry (the base product
+    # is shared, the resample is not)
+    info = _stack(tmp_path, monkeypatch, lag=4.0)
+    plain = viewer.get_xas(info, xrf_roi=(100.0, 110.0), bins=64)
+    off = viewer.get_xas(info, xrf_roi=(100.0, 110.0), bins=64,
+                         shift_dets=["sdd3"], shift_offset=-4.0)
+    assert off["shift"]["sdd3"]["offset"] == pytest.approx(-4.0)
+    g_plain, _ = plain["_grids"]["sdd3"]
+    g_off, _ = off["_grids"]["sdd3"]
+    np.testing.assert_allclose(g_off, g_plain, rtol=1e-5, atol=1e-5,
+                               equal_nan=True)
+    shifted = viewer.get_xas(info, xrf_roi=(100.0, 110.0), bins=64,
+                             shift_dets=["sdd3"])
+    g_shift, _ = shifted["_grids"]["sdd3"]
+    assert np.all(_stripe_content_grid(g_shift) == STRIPE_COL)
+    # plain + offset -4 + offset 0: three distinct summary entries
+    assert len(viewer._xas_cache) == 3
+
+
+def test_cluster_shift_offset_follows_the_map(tmp_path, monkeypatch):
+    # the label stream takes the same nudge as the intensity stream:
+    # lag 2 + offset 1 resamples at 3 (integer - labels are categorical)
+    info = _stack(tmp_path, monkeypatch, nr=10, nc=12,
+                  energies=(500.0, 500.5), lag=2.0)
+    n = 120
+    X = np.zeros((n, 3))
+    X[:60, 0] = 10.0
+    X[60:, 1] = 10.0
+    X[:, 2] = 5.0
+    monkeypatch.setattr(
+        viewer, "_stack_cluster_features",
+        lambda info, det, eroi: (X, [500.0, 500.5], [1.0, 1.0], n))
+    monkeypatch.setattr(
+        viewer, "estimate_stream_shift",
+        lambda info, det: {"applied": True, "lag": 2.0, "serpentine": True,
+                           "note": None,
+                           "version": viewer._STREAMSHIFT_VERSION})
+    calls = []
+    real_grid = viewer._label_grid
+
+    def spy(x, y, labels, k, **kw):
+        calls.append(np.asarray(labels).copy())
+        return real_grid(x, y, labels, k, **kw)
+
+    monkeypatch.setattr(viewer, "_label_grid", spy)
+    viewer.run_cluster(info, "sdd3", k=2, shift=False)
+    calls.clear()
+    out = viewer.run_cluster(info, "sdd3", k=2, shift=True, shift_offset=1.0)
+    assert len(calls) == 2
+    lab = ss.resample_stream(calls[0].astype(float), 3.0)
+    expected = np.where(np.isfinite(lab), lab, -1.0)
+    np.testing.assert_array_equal(calls[1], expected)
+    assert out["shift"]["offset"] == pytest.approx(1.0)
+
+
+# --------------------------------------------------------------------------- #
+# web integration: the soff query parameter
+# --------------------------------------------------------------------------- #
+
+def test_soff_sanitiser():
+    from sgmviewer import web
+    assert web._soff(0.5) == 0.5
+    assert web._soff(-2.25) == -2.25
+    assert web._soff(100.0) == viewer.MAX_SHIFT_OFFSET
+    assert web._soff(-100.0) == -viewer.MAX_SHIFT_OFFSET
+    assert web._soff(float("nan")) == 0.0
+    assert web._soff(None) == 0.0
+
+
+def test_web_map_soff_reaches_viewer_and_header(monkeypatch):
+    import json
+    from fastapi.testclient import TestClient
+    from sgmviewer import web
+
+    class _FakeInfo:
+        kind = "map"
+        detectors = ["sdd3"]
+        path = "/fake/scan"
+
+    captured = {}
+
+    def fake_single(info, det, **kw):
+        captured.update(kw)
+        return {"grid": np.zeros((8, 8)),
+                "extent": [0.0, 1.0, 0.0, 1.0],
+                "energy": 500.0, "era": "current",
+                "xrf_roi": [100.0, 110.0], "channels": [10, 11],
+                "n_points": 64,
+                "shift": {"applied": True, "lag": 3.75,
+                          "offset": kw["shift_offset"],
+                          "fractional": kw["fractional"]}}
+
+    monkeypatch.setattr(web, "_info_or_400", lambda scan_id: _FakeInfo())
+    monkeypatch.setattr(web.viewer, "get_single_map", fake_single)
+    client = TestClient(web.app)
+    r = client.get("/api/dataset/1/map?det=sdd3&shift=1&frac=1&soff=0.5")
+    assert r.status_code == 200
+    assert captured["shift"] is True
+    assert captured["fractional"] is True
+    assert captured["shift_offset"] == 0.5
+    sh = json.loads(r.headers["X-Shift"])
+    assert sh["offset"] == 0.5 and sh["lag"] == 3.75
+    # an out-of-range nudge is clamped on the way in
+    r = client.get("/api/dataset/1/map?det=sdd3&shift=1&soff=99")
+    assert captured["shift_offset"] == viewer.MAX_SHIFT_OFFSET
+    # without shift the offset is inert but still sanitised
+    r = client.get("/api/dataset/1/map?det=sdd3&soff=0.25")
+    assert r.status_code == 200
+    assert captured["shift_offset"] == 0.25
+
+
+def test_web_cluster_soff_reaches_viewer(monkeypatch):
+    from fastapi.testclient import TestClient
+    from sgmviewer import web
+
+    class _FakeInfo:
+        kind = "stack"
+        detectors = ["sdd3"]
+        path = "/fake/scan"
+
+    captured = {}
+
+    def fake_cluster(info, det, eroi, **kw):
+        captured.update(kw)
+        return {"key": "t", "k": 2, "grid": ""}
+
+    monkeypatch.setattr(web, "_info_or_400", lambda scan_id: _FakeInfo())
+    monkeypatch.setattr(web.viewer, "run_cluster", fake_cluster)
+    client = TestClient(web.app)
+    r = client.get("/api/dataset/1/cluster?det=sdd3&shift=1&soff=-0.75")
+    assert r.status_code == 200
+    assert captured["shift"] is True
+    assert captured["shift_offset"] == -0.75

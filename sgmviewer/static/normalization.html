@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SGM normalization</title>
+<link rel="stylesheet" href="/static/shared/components.css">
+<style>
+  /* page palette aliases -> shared tokens (single source: tokens.css) */
+  body {
+    --fg: var(--text);
+    --acc: var(--accent);
+    --acc2: var(--green);
+    --bad: var(--red);
+  }
+  a { color: var(--acc); text-decoration: none; }
+  .page-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
+               margin-bottom: 12px; }
+  .page-head h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  .chip { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px;
+          padding: 1px 9px; font-size: 12px; color: var(--dim); display: inline-block; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+         gap: 12px; padding: 12px 18px; align-items: start; max-width: none; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line);
+           border-radius: 10px; padding: 12px; min-width: 0; }
+  .wide { grid-column: 1 / -1; }
+  select, input[type=text] { background: var(--panel2); color: var(--fg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; font: inherit; }
+  button { background: var(--panel2); color: var(--fg); border: 1px solid var(--line);
+           border-radius: 6px; padding: 3px 10px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--acc); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { border-color: var(--acc2); color: var(--acc2); }
+  #busy { color: var(--acc2); font-size: 12.5px; }
+  #busy.err { color: var(--bad); }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th { text-align: left; color: var(--dim); font-weight: 500; padding: 4px 8px;
+       border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: 4px 8px; border-bottom: 1px solid rgba(42,52,80,0.5);
+       white-space: nowrap; }
+  td.name { max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
+  td button { padding: 1px 6px; font-size: 11.5px; }
+  .vchip { display: inline-block; min-width: 74px; text-align: center;
+           border-radius: 10px; padding: 1px 9px; font-size: 11.5px;
+           border: 1px solid var(--line); color: var(--dim); }
+  .vchip.good { color: var(--acc2); border-color: rgba(103,211,165,0.5); }
+  .vchip.contaminated { color: var(--bad); border-color: rgba(227,122,122,0.5); }
+  .vchip.unverified { color: #d3b567; border-color: rgba(211,181,103,0.5); }
+  .bchip { display: inline-block; border-radius: 10px; padding: 1px 8px;
+           font-size: 11.5px; border: 1px solid var(--line); white-space: nowrap; }
+  .bchip.ok { border-color: rgba(103,211,165,0.5); color: var(--acc2); }
+  .bchip.coverage, .bchip.partial { border-color: rgba(211,181,103,0.5); color: #d3b567; }
+  .bchip.none { border-color: rgba(227,122,122,0.5); color: var(--bad); }
+  .bchip.skipped { border-style: dashed; color: var(--dim); }
+  .bchip.failed { border-color: rgba(227,122,122,0.5); color: var(--bad); }
+  .hint { color: var(--dim); font-size: 12.5px; padding: 8px 2px; }
+  h3 { margin: 2px 0 8px; font-size: 14px; font-weight: 600; }
+  .errtxt { color: var(--bad); font-size: 12.5px; white-space: pre-line; margin: 6px 2px; }
+  .ctrl { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center;
+          font-size: 13px; margin: 6px 0; }
+  .ctrl label { color: var(--dim); }
+  .rangeChk { display: inline-flex; align-items: center; gap: 3px;
+              font-size: 11.5px; color: var(--dim); margin-right: 4px;
+              white-space: nowrap; cursor: pointer; }
+  .tblwrap { max-height: 38vh; overflow: auto; }
+</style>
+</head>
+<body>
+<header id="app-header"></header>
+
+<main>
+  <div class="page-head wide">
+    <h1 id="title">normalization</h1>
+    <span class="chip" id="chipOwnOff"></span>
+    <span class="chip" id="chipOtherOff"></span>
+    <span id="busy"></span>
+  </div>
+
+  <section class="panel">
+    <h3>Off-line I0 — this project</h3>
+    <div class="hint" style="padding:2px">
+      Approved flux references owned by <b id="projName">…</b> — ★ marks them
+      first in the Dataset page's Off-line dropdown. New sources are saved
+      from the Dataset page's <b>Create off-line I0</b> popup; a curve is
+      immutable once saved.
+    </div>
+    <div class="ctrl">
+      <span id="offMsg" class="hint" style="padding:0"></span>
+    </div>
+    <div class="tblwrap">
+      <table>
+        <thead><tr><th>id</th><th>name</th>
+          <th>coverage</th><th>gaps</th><th>creator</th><th>created</th><th></th></tr></thead>
+        <tbody id="offBody"><tr><td colspan="7" class="hint">loading…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h3>Off-line I0 — other projects</h3>
+    <div class="hint" style="padding:2px">
+      References owned by other projects this instance can see. Renaming and
+      deleting happen on the owning project's page — the project column links
+      there.
+    </div>
+    <div class="tblwrap">
+      <table>
+        <thead><tr><th>id</th><th>name</th><th>project</th>
+          <th>coverage</th><th>gaps</th><th>creator</th><th>created</th></tr></thead>
+        <tbody id="offOtherBody"><tr><td colspan="7" class="hint">loading…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel wide">
+    <h3>Coverage pass — one flux source across the project</h3>
+    <div class="hint" style="padding:2px">
+      Pick a flux source — an In-line MCC channel of each scan, or an approved
+      Off-line I0 entry — and the edges to check: reports which stacks could be
+      normalised with it and where the coverage gaps are. <b>Nothing is
+      written</b> — committed products no longer apply by themselves, so this
+      is the QC / planning view. Reference measurements are never targets.
+    </div>
+    <div class="ctrl" style="margin-top:8px">
+      <label>source</label>
+      <select id="batchSource"></select>
+      <label style="margin-left:14px">edges</label>
+      <span id="batchEdges" class="hint" style="padding:0">—</span>
+    </div>
+    <div class="ctrl">
+      <button id="batchRun" class="primary">run coverage pass</button>
+      <span id="batchMsg" class="hint" style="padding:0"></span>
+    </div>
+    <div class="tblwrap">
+      <table>
+        <thead><tr><th>id</th><th>scan</th><th>edge</th><th>I0</th><th>status</th><th>detail</th></tr></thead>
+        <tbody id="batchBody"><tr><td colspan="6" class="hint">no pass run yet</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+// shared header (breadcrumbs + mode indicator)
+import { initPage } from "/static/shared/app.js";
+const project = decodeURIComponent(location.pathname.split("/")[2] || "");
+initPage({ crumbs: [
+  { label: "Projects", href: "/" },
+  { label: project || "…", href: "/project/" + encodeURIComponent(project) },
+  { label: "Normalization" },
+] });
+</script>
+
+<script>
+"use strict";
+// The normalization page: this project's and the other projects' off-line
+// I0 sources, plus the coverage pass that checks one flux source against
+// the project's stacks. The standards lists live on the standards page;
+// scan-level work (analysis, extraction, normalization itself) and role
+// marking live on the Dataset page.
+const $ = id => document.getElementById(id);
+const PROJECT = decodeURIComponent(location.pathname.split("/")[2] || "");
+const S = { census: null, registry: null };
+
+function busy(msg, err) {
+  const b = $("busy");
+  b.textContent = msg || "";
+  b.classList.toggle("err", !!err);
+}
+
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  if (!r.ok) throw new Error((await r.text()).slice(0, 300) || r.statusText);
+  return r.json();
+}
+
+const fmtEv = (lo, hi) => (lo == null || hi == null) ? "—" : `${+lo.toFixed(1)}–${+hi.toFixed(1)} eV`;
+const fmtDate = ts => (ts || "").slice(0, 16).replace("T", " ");
+const esc = s => String(s == null ? "" : s)
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;");
+
+// --------------------------------------------------------------------------- //
+// header chips: one count per off-line list
+// --------------------------------------------------------------------------- //
+
+function renderChips() {
+  const offs = (S.registry || {}).entries || [];
+  const nOwnOff = offs.filter(e => e.own).length;
+  $("projName").textContent = PROJECT;
+  $("chipOwnOff").textContent = `off-line · this project: ${nOwnOff}`;
+  $("chipOtherOff").textContent = `off-line · other projects: ${offs.length - nOwnOff}`;
+}
+
+// --------------------------------------------------------------------------- //
+// off-line I0 lists (this project / other projects)
+// --------------------------------------------------------------------------- //
+
+const offTip = e => [
+  e.source_name ? `from scan ${e.source_scan_id || "?"} (${e.source_name})` : null,
+  e.trace_kind ? `trace: ${e.trace_kind}` : null,
+  e.conversion_preset ? `conversion: ${e.conversion_preset}` : null,
+  e.curve_missing ? "CURVE FILE MISSING" : null,
+].filter(Boolean).join(" · ");
+
+function renderOwnOffline() {
+  const entries = ((S.registry || {}).entries || []).filter(e => e.own);
+  $("offBody").innerHTML = entries.map(e => `<tr>
+      <td>${e.id}</td>
+      <td class="name" title="${esc(offTip(e))}">★ ${esc(e.name)}</td>
+      <td>${fmtEv(e.ev_min, e.ev_max)}</td>
+      <td>${e.n_nan || 0}</td>
+      <td>${esc(e.creator || "system")}</td>
+      <td>${fmtDate(e.created_at)}</td>
+      <td style="white-space:nowrap"><button data-del="${e.id}">delete</button></td>
+    </tr>`).join("")
+    || `<tr><td colspan="7" class="hint">no off-line I0 entries yet — save one from the Dataset page's Create off-line I0 popup</td></tr>`;
+}
+
+function renderOtherOffline() {
+  const entries = ((S.registry || {}).entries || []).filter(e => !e.own);
+  $("offOtherBody").innerHTML = entries.map(e => `<tr>
+      <td>${e.id}</td>
+      <td class="name" title="${esc(offTip(e))}">${esc(e.name)}</td>
+      <td><a href="/normalization/${encodeURIComponent(e.project)}">${esc(e.project)}</a></td>
+      <td>${fmtEv(e.ev_min, e.ev_max)}</td>
+      <td>${e.n_nan || 0}</td>
+      <td>${esc(e.creator || "system")}</td>
+      <td>${fmtDate(e.created_at)}</td>
+    </tr>`).join("")
+    || `<tr><td colspan="7" class="hint">no entries from other projects</td></tr>`;
+}
+
+async function loadOffline() {
+  try {
+    S.registry = await api(`/api/offline_i0/registry?project=${encodeURIComponent(PROJECT)}`);
+    renderOwnOffline();
+    renderOtherOffline();
+    renderChips();
+    fillBatchSources();   // approved entries join the coverage-pass source picker
+  } catch (e) {
+    const cell = `<tr><td colspan="7" class="errtxt">error: ${esc(e.message)}</td></tr>`;
+    $("offMsg").textContent = "error: " + e.message;
+    $("offBody").innerHTML = cell;
+    $("offOtherBody").innerHTML = cell;
+  }
+}
+
+$("offBody").addEventListener("click", async ev => {
+  const del = ev.target.closest("button[data-del]");
+  if (del) {
+    const id = +del.dataset.del;
+    if (!confirm(`Delete off-line I0 entry ${id}?\n` +
+                 "The curve file is removed. Committed normalizations that used it " +
+                 "keep their committed curve but lose the dropdown source.")) return;
+    const c = getCreator();
+    $("offMsg").textContent = "deleting…";
+    try {
+      await api(`/api/offline_i0/${id}?creator=${encodeURIComponent(c)}`, { method: "DELETE" });
+      $("offMsg").textContent = `deleted entry ${id}`;
+      loadOffline();
+    } catch (e) { $("offMsg").textContent = "error: " + e.message; }
+  }
+});
+
+const CREATOR_KEY = "sgmCreator";   // shared with the Dataset page's popup
+const getCreator = () => { try { return localStorage.getItem(CREATOR_KEY) || ""; } catch { return ""; } };
+
+// --------------------------------------------------------------------------- //
+// coverage pass: one flux source across the project's stacks (nothing written)
+// --------------------------------------------------------------------------- //
+
+const BATCH_LABEL = { ok: "covered", partial: "partial", none: "no overlap",
+                      skipped: "skipped", failed: "failed" };
+
+const MCC_CH = 8;   // config.MCC_NUM_COLUMNS - the inline channels to offer
+
+function fillBatchSources() {
+  const sel = $("batchSource");
+  const prev = sel.value;
+  const opts = [];
+  for (let ch = 1; ch <= MCC_CH; ch++)
+    opts.push(`<option value="inline:${ch}">In-line · MCC ch${ch}</option>`);
+  for (const e of (S.registry || {}).entries || [])
+    if (e.status === "approved" && !e.curve_missing)
+      opts.push(`<option value="offline:${e.id}">Off-line · ${e.own ? "★ " : ""}` +
+                `${e.name} (id ${e.id}, ${fmtEv(e.ev_min, e.ev_max)})</option>`);
+  sel.innerHTML = opts.join("");
+  if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+}
+
+function renderBatchEdges() {
+  if (!S.census) return;
+  const counts = {};
+  for (const s of S.census.scans)
+    if (s.analyzable && s.edge) counts[s.edge] = (counts[s.edge] || 0) + 1;
+  const prev = new Set([...document.querySelectorAll("#batchEdges input:checked")]
+                       .map(i => i.value));
+  const labels = Object.keys(counts).sort();
+  $("batchEdges").innerHTML = labels.map(e =>
+    `<label class="rangeChk"><input type="checkbox" value="${e}" ` +
+    `${prev.has(e) ? "checked" : ""}> ${e} (${counts[e]})</label>`).join(" ")
+    || "no classified stacks";
+}
+
+async function runCoverage() {
+  const source = $("batchSource").value;
+  if (!source) { $("batchMsg").textContent = "pick a source first"; return; }
+  const edges = [...document.querySelectorAll("#batchEdges input:checked")].map(i => i.value);
+  const body = { source };
+  if (edges.length) body.edges = edges;
+  // progress feedback must live next to the button - the header #busy is
+  // off-screen when the page is scrolled down to this section
+  const scope = edges.length ? `edges ${edges.join(", ")}` : "all stacks";
+  $("batchMsg").textContent =
+    `running coverage pass with ${source} (${scope}) — this can take a minute, please wait…`;
+  $("batchRun").disabled = true;
+  busy("running coverage pass (this can take a minute)…");
+  try {
+    renderBatch(await api(`/api/normalization/${PROJECT}/batch_coverage`,
+                          { method: "POST", headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify(body) }));
+  } catch (e) {
+    $("batchMsg").textContent = "error: " + e.message;
+  } finally {
+    busy("");
+    $("batchRun").disabled = false;
+  }
+}
+
+function renderBatch(out) {
+  const s = out.summary || {};
+  $("batchMsg").textContent =
+    `coverage pass with ${out.source}: ${s.ok || 0} covered, ${s.partial || 0} partial, ` +
+    `${s.none || 0} no overlap, ${s.skipped || 0} skipped, ${s.failed || 0} failed` +
+    (out.edges ? ` · edges: ${out.edges.join(", ")}` : " · all stacks");
+  $("batchBody").innerHTML = (out.results || []).map(r => {
+    const det = r.reason || r.detail || "";
+    return `<tr>
+      <td><a href="/dataset/${r.scan_id}">${r.scan_id}</a></td>
+      <td class="name" title="${esc(r.name)}">${esc(r.name)}</td>
+      <td>${esc(r.edge || "—")}</td>
+      <td>${r.verdict ? `<span class="vchip ${r.verdict}">${r.verdict}</span>` : ""}</td>
+      <td><span class="bchip ${r.status}">${BATCH_LABEL[r.status] || r.status}</span></td>
+      <td class="hint" style="padding:0; white-space:normal">${esc(det)}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="6" class="hint">no scans matched the selection</td></tr>`;
+}
+
+$("batchRun").addEventListener("click", runCoverage);
+fillBatchSources();   // inline channels; approved off-line entries join on registry load
+
+// --------------------------------------------------------------------------- //
+// boot
+// --------------------------------------------------------------------------- //
+
+async function init() {
+  $("title").textContent = `normalization · ${PROJECT}`;
+  document.title = $("title").textContent;
+  busy("loading…");
+  // the census only feeds the coverage pass's edge checkboxes; the lists
+  // render independently so a failure in one never strands the others on
+  // "loading…"
+  api(`/api/normalization/${PROJECT}/census`)
+    .then(c => { S.census = c; renderBatchEdges(); })
+    .catch(() => { /* edge filter stays "—" */ });
+  await loadOffline();
+  busy("");
+}
+
+document.addEventListener("DOMContentLoaded", init, { once: true });
+</script>
+</body>
+</html>

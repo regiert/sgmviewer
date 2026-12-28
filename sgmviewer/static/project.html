@@ -1,0 +1,948 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>project</title>
+<link rel="stylesheet" href="/static/shared/components.css">
+<style>
+  /* page-specific only; design system comes from shared/components.css */
+  .proj-card { display: flex; flex-wrap: wrap; gap: var(--sp-5);
+               align-items: baseline; }
+  .proj-card .name { font-size: var(--fs-2xl); font-weight: 600; }
+  .proj-card .stat .v { font-size: var(--fs-lg); font-weight: 600; }
+  .proj-card .stat .l { font-size: var(--fs-xs); color: var(--dim); }
+  .cta { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
+             margin-bottom: 10px; font-size: var(--fs-sm); }
+  .toolbar label { color: var(--dim); }
+  .scroll { max-height: 65vh; overflow: auto; }
+  td.name-cell { max-width: 380px; overflow: hidden; text-overflow: ellipsis; }
+  td.cmd-cell { max-width: 340px; overflow: hidden; text-overflow: ellipsis;
+                white-space: nowrap; }
+  tr.detail-row td { background: var(--panel2); color: var(--dim);
+                     font-size: var(--fs-xs); padding: 6px var(--sp-3); }
+  tr.group-row td { background: var(--panel2); font-weight: 600;
+                    color: var(--text); cursor: pointer; }
+  tr.group-row .cnt { color: var(--dim); font-weight: 400; }
+  td .cnt { color: var(--dim); font-weight: 400; }
+  .edgeSel { max-width: 110px; }
+  .roleSel { max-width: 100px; }
+  .typeTxt { font-size: var(--fs-sm); white-space: nowrap; }
+  /* flat-map energy cell: dotted underline = value came from h5 metadata,
+     not from a scanned energy window */
+  .flat-ev { border-bottom: 1px dotted var(--dim); cursor: help; }
+  .norm-grid { display: grid; grid-template-columns: repeat(auto-fit,
+               minmax(140px, 1fr)); gap: var(--sp-3); margin-bottom: var(--sp-4); }
+  details.proc summary { cursor: pointer; color: var(--dim);
+                         font-size: var(--fs-sm); padding: 6px 0; }
+  details.proc[open] summary { color: var(--text); }
+</style>
+</head>
+<body>
+<header id="app-header"></header>
+
+<main>
+  <div class="card mb-4" id="projCard"><div class="skeleton" style="height:34px"></div></div>
+
+  <div class="cta mb-4" id="ctaRow" hidden>
+    <a class="btn" id="normPageBtn" href="#">Open normalization page</a>
+    <a class="btn" id="stdPageBtn" href="#">Open standards page</a>
+  </div>
+
+  <!-- Gen 1/2: the grouping pass. Shown until the groups exist, while a
+       (re)compute runs, or after a failure; once the groups are stored the
+       list below *is* the groups and the pass shrinks to a small
+       "recompute" link in the toolbar. -->
+  <div class="banner" id="grpBanner" hidden>
+    <div class="title" id="grpBannerTitle">groups not computed yet</div>
+    <div class="dim" id="grpBannerBody"></div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+      <button class="btn sm" id="grpRun"
+              title="read every file's command once and group the runs - a few minutes for a large project">Compute groups</button>
+      <button class="btn sm danger" id="grpCancel" hidden
+              title="stop the running grouping pass (nothing stored)">Cancel</button>
+      <span class="dim" id="grpStatus"></span>
+    </div>
+  </div>
+
+  <div id="incompleteHost"></div>
+
+  <!-- One list, two shapes: gen3 projects (and gen1/2 before the grouping
+       pass) list scans; a computed gen1/2 project lists its groups. The
+       column set is the same for both - a group has no edge/role metadata
+       in the gen1/2 archive and shows "-" rather than guessing. -->
+  <div class="toolbar">
+    <input type="search" id="fSearch" placeholder="search name, sample, command or ID"
+           autocomplete="off" style="width:280px"
+           title="filter this list by scan or group ID, name, sample or command - matches any field">
+    <label>type <select id="fType">
+      <option value="">all</option>
+      <option>stack</option><option>map</option><option>unknown</option>
+    </select></label>
+    <label>edge <select id="fEdge"><option value="">all</option></select></label>
+    <label>status <select id="fStatus">
+      <option value="">all</option>
+      <option value="normalized">normalized</option>
+      <option value="needs_review">needs review</option>
+      <option value="not_analysed">not analysed</option>
+      <option value="not_applicable">references / not applicable</option>
+    </select></label>
+    <label class="field"><input type="checkbox" id="fGroup"> group by edge</label>
+    <span class="dim" id="scanCount"></span>
+    <a href="#" id="grpRecompute" class="dim" hidden
+       title="re-run the grouping pass - newly arrived files join their runs">recompute</a>
+  </div>
+  <div class="scroll card" style="padding:0">
+    <table class="tbl" id="scanTable">
+      <thead id="scanHead"><tr>
+        <th data-sort="name">scan</th>
+        <th>type</th>
+        <th data-sort="edge">edge</th>
+        <th>role</th>
+        <th data-sort="ev_min">energy range</th>
+        <th data-sort="bytes" class="num">size</th>
+        <th data-sort="ts">date</th>
+        <th>status</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <!-- normalization summary; the analysis itself lives on its own page -->
+  <section class="mt-4" id="normSection">
+    <div class="norm-grid" id="normCounts"></div>
+    <div class="empty" id="normEmpty" hidden>
+      <div class="title">no analysis yet</div>
+      Nothing has been analysed for this project: I0 verdicts are computed
+      when the normalization page opens a project or a scan is inspected.
+      Open the normalization page to analyse and normalize.
+    </div>
+    <div class="hint dim">
+      Edge rules, reference classification, I0 quality verdicts and the batch
+      normalization pass live on the dedicated normalization page.
+    </div>
+  </section>
+
+  <!-- processed files: out of the way until wanted -->
+  <section class="mt-4" id="procSection">
+    <details class="proc" id="procDetails">
+      <summary>Processed files <span class="dim" id="procCount"></span></summary>
+      <div class="scroll card" style="padding:0;margin-top:8px">
+        <table class="tbl" id="procTable">
+          <thead><tr><th>experiment</th><th>report</th><th>scan ref</th>
+          <th class="num">size</th><th>modified</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </details>
+  </section>
+</main>
+
+<script type="module">
+import { api, esc, initPage, setUrlState, getUrlState, toast,
+         config, context, setContext, showError, errorToast }
+  from "/static/shared/app.js";
+
+const $ = id => document.getElementById(id);
+const PROJECT = decodeURIComponent(location.pathname.split("/")[2] || "");
+setContext({ project: PROJECT });
+
+let proj = null;      // /api/project/{name}
+let census = null;    // /api/normalization/{prj}/census
+let sortCol = "ts", sortDir = "desc";
+let expanded = new Set();     // scan ids with an open detail row
+let collapsed = new Set();    // edge groups collapsed while grouping
+let incompleteIds = new Set(); // scans whose files look missing/partial
+
+// ---------------- status model ----------------
+
+function scanStatus(s) {
+  if (s.norm_status === "committed") return { key: "normalized", kind: "good",
+                                              label: `normalized (${s.method || "?"})` };
+  if (s.verdict === "contaminated") return { key: "needs_review", kind: "bad",
+                                              label: "contaminated" };
+  if (s.verdict === "unverified") return { key: "needs_review", kind: "warn",
+                                            label: "unverified" };
+  if (s.ref_class || !s.analyzable) return { key: "not_applicable",
+                                              kind: "neutral", label: "n/a" };
+  return { key: "not_analysed", kind: "neutral", label: "not analysed" };
+}
+
+const TYPE_TXT = { stack: "Stack", map: "Map", nxs: "nxs" };
+
+// gen1/2 .nxs projects: the list shows the groups once they are computed
+function isGen12() {
+  return !!proj && (proj.generation === 1 || proj.generation === 2);
+}
+
+function groupsMode() {
+  return isGen12() && !!(grpData && (grpData.groups || []).length);
+}
+
+// ---------------- header card + CTA ----------------
+
+function renderCard() {
+  const p = proj;
+  const staff = config.mode === "staff";
+  $("projCard").innerHTML = `
+    <div class="proj-card">
+      <span class="name">${esc(p.name)}</span>
+      ${staff && p.pi ? `<span class="dim">${esc(p.pi)}</span>` : ""}
+      <span class="stat"><div class="v">${p.n_scans}</div><div class="l">scans</div></span>
+      <span class="stat"><div class="v">${p.total_bytes_h}</div><div class="l">on disk</div></span>
+      <span class="stat"><div class="v">${(p.first_ts || "?").slice(0, 10)} →<br>
+        ${(p.last_ts || "?").slice(0, 10)}</div><div class="l">first → last</div></span>
+      <span class="stat"><div class="v">gen ${p.generation || "?"}</div>
+        <div class="l">${esc(p.layout || "")}</div></span>
+    </div>`;
+  document.title = `${p.name} · SGM`;
+  if (p.error) {
+    const b = document.createElement("div");
+    b.className = "banner error";
+    b.innerHTML = `<div class="title">catalogue error</div>${esc(p.error)}`;
+    $("projCard").after(b);
+  }
+  const href = "/normalization/" + encodeURIComponent(census ? census.project
+                                                             : PROJECT);
+  $("normPageBtn").href = href;
+  $("stdPageBtn").href = "/standards/" + encodeURIComponent(census ? census.project : PROJECT);
+  $("ctaRow").hidden = false;
+}
+
+function censusScans() {
+  const out = {};
+  for (const s of census ? census.scans : []) out[s.id] = s;
+  return out;
+}
+
+// Refetch the census after a classification write: the merged scan rows
+// the table renders are copies, and after a *clear* the effective value
+// is the server's name inference - only a fresh census carries it.
+async function reloadCensus() {
+  try {
+    census = await api("/api/normalization/" +
+                       encodeURIComponent(PROJECT) + "/census");
+  } catch { return; }   // transient: keep the census we already have
+}
+
+// ---------------- the one list ----------------
+
+function mergedScans() {
+  const cs = censusScans();
+  return proj.scans.map(s => ({ ...s, ...(cs[s.id] || {}) }));
+}
+
+// one comparator for both list shapes: scans carry name/ts/ev_min/bytes,
+// groups carry the same fields over their members' aggregates
+// (sample_name/first_ts/ev_min/bytes - the server aggregates the range)
+function sortRows(rows) {
+  const col = sortCol;
+  rows.sort((a, b) => {
+    let va = a[col], vb = b[col];
+    if (col === "edge") { va = a.edge || ""; vb = b.edge || ""; }
+    if (col === "name") {
+      va = a.sample_name || a.sample || a.name || "";
+      vb = b.sample_name || b.sample || b.name || "";
+    }
+    if (col === "command") { va = a.command || ""; vb = b.command || ""; }
+    if (col === "ts") { va = a.ts || a.first_ts || ""; vb = b.ts || b.first_ts || ""; }
+    if (col === "ev_min") { va = a.ev_min ?? a.excitation ?? -1; vb = b.ev_min ?? b.excitation ?? -1; }
+    if (col === "bytes") { va = a.bytes ?? -1; vb = b.bytes ?? -1; }
+    if (va < vb) return sortDir === "asc" ? -1 : 1;
+    if (va > vb) return sortDir === "asc" ? 1 : -1;
+    return 0;
+  });
+  return rows;
+}
+
+// Free-text search over the current list: a row matches when any of its
+// identifying fields contains the query as a case-insensitive substring.
+// Scans carry name / sample / command / plan, groups carry sample / command,
+// and both carry a numeric id - so typing a number jumps to that scan or
+// group. (A gen1/2 group's member files are fetched lazily on expand and are
+// not searched.)
+function rowMatches(row, q) {
+  if (!q) return true;
+  return [row.id, row.name, row.sample_name, row.sample,
+          row.command, row.plan_name]
+    .some(v => v != null && v !== "" &&
+               String(v).toLowerCase().includes(q));
+}
+
+function visibleScans() {
+  const fType = $("fType").value, fEdge = $("fEdge").value,
+        fStatus = $("fStatus").value;
+  const q = $("fSearch").value.trim().toLowerCase();
+  let rows = mergedScans();
+  if (fType)
+    rows = rows.filter(s => s.type === fType || s.kind === fType ||
+                            s.nxs_kind === fType ||
+                            (fType === "unknown" && s.nxs_kind === "other"));
+  if (fEdge) rows = rows.filter(s => (s.edge || "?") === fEdge);
+  if (fStatus) rows = rows.filter(s => scanStatus(s).key === fStatus);
+  if (q) rows = rows.filter(s => rowMatches(s, q));
+  return sortRows(rows);
+}
+
+function edgeCell(s) {
+  if (s.analyzable && s.edge_candidates && s.edge_candidates.length) {
+    const opts = [...new Set([s.edge, ...s.edge_candidates])]
+      .filter(Boolean)
+      .map(e => `<option value="${esc(e)}"${e === s.edge ? " selected" : ""}>${esc(e)}</option>`)
+      .join("");
+    const cls = s.edge_confidence === "user" ? " user" : "";
+    return `<select class="edgeSel${cls}" data-scan="${s.id}"
+                    data-tip="edge ${esc(s.edge_confidence || "")}">${opts}</select>`;
+  }
+  return esc(edgeLabel(s));
+}
+
+// A flat map never had a scanned energy window, so its edge is "-"
+// (not "?": a question mark would imply "could not determine").
+function edgeLabel(s) {
+  return s.edge || (s.kind === "map" ? "-" : "?");
+}
+
+// Role column: the effective standard/sample role as a chip (word +
+// colour, never colour alone) with the basis on hover, plus the override
+// control - "auto" follows the name inference, standard/sample pin it.
+// Same write as the dataset page's Info tab (PUT classify), and the
+// Standards page's lists read the same role back.
+function roleCell(s) {
+  if (!census) return "";
+  const eff = s.role || "?";
+  const over = !!s.role_overridden;
+  return `<span class="chip ${eff === "standard" ? "info" : "neutral"}"` +
+    ` title="role basis: ${esc(s.role_basis || "?")}">${esc(eff)}</span> ` +
+    `<select class="roleSel" data-scan="${s.id}"` +
+    ` title="override the standard/sample role">` +
+    `<option value=""${over ? "" : " selected"}>auto</option>` +
+    `<option value="standard"${over && s.role === "standard" ? " selected" : ""}>standard</option>` +
+    `<option value="sample"${over && s.role === "sample" ? " selected" : ""}>sample</option>` +
+    `</select>`;
+}
+
+function energyCell(s) {
+  if (s.ev_min != null)
+    return `${(+s.ev_min).toFixed(2)} – ${(+s.ev_max).toFixed(2)} eV`;
+  // flat gen-3 map: no scanned window, but the h5 metadata carries the
+  // single excitation energy (signals.excitation, exposed by /api/project)
+  if (s.excitation != null)
+    return `<span class="flat-ev" title="fixed excitation energy from h5 metadata (flat map)">${(+s.excitation).toFixed(2)} eV</span>`;
+  return "";
+}
+
+function scanRow(s) {
+  const st = scanStatus(s);
+  const open = expanded.has(s.id);
+  // gen1/2 .nxs files are viewer-capable too (read in place, G0+)
+  const viewable = ["stack", "map", "nxs"].includes(s.kind);
+  let head;
+  if (isGen12()) {
+    // sample identity first (the archive's filenames are timestamps);
+    // command and lims facts ride in the tooltip - edge/role have no
+    // gen1/2 meaning and stay "-" (the column set is gen3's, shared)
+    const label = s.sample_name || s.sample || s.name;
+    const nameHtml = viewable
+      ? `<a href="/dataset/${s.id}" title="open in dataset viewer">${esc(label)}</a>`
+      : esc(label);
+    const k = s.nxs_kind;
+    const kTxt = k === "stack" ? "Stack" : k === "map" ? "Map"
+      : k === "other" ? "OTH" : "·";
+    const tip = `${s.kind || "?"}${s.lims_type ? " · " + s.lims_type : ""}` +
+      `${k ? " · " + k : " · not inspected yet"}` +
+      (s.command ? `\n${s.command}` : "");
+    head = `<td class="name-cell" title="${esc(s.name)}">${open ? "▾ " : "▸ "}${nameHtml}</td>
+    <td><span class="typeTxt" data-tip="${esc(tip)}">${kTxt}</span></td>
+    <td class="dim">–</td>
+    <td class="dim">–</td>`;
+  } else {
+    const typ = TYPE_TXT[s.kind] || "·";
+    const nameHtml = viewable
+      ? `<a href="/dataset/${s.id}" title="open in dataset viewer">${esc(s.name)}</a>`
+      : esc(s.name);
+    head = `<td class="name-cell" title="${esc(s.name)}">${open ? "▾ " : "▸ "}${nameHtml}</td>
+    <td><span class="typeTxt" data-tip="${esc(s.kind)} / ${esc(s.type)}${s.plan_name ? " · plan " + esc(s.plan_name) : ""}">${typ}</span></td>
+    <td>${edgeCell(s)}</td>
+    <td>${roleCell(s)}</td>`;
+  }
+  let html = `<tr class="clickable" data-id="${s.id}">
+    ${head}
+    <td class="dim">${energyCell(s)}</td>
+    <td class="num dim nowrap" title="${s.bytes != null ? s.bytes + " bytes on disk" : "size unknown"}">${esc(s.bytes_h || "-")}</td>
+    <td class="dim nowrap">${(s.ts || "").slice(0, 16)}</td>
+    <td><span class="chip ${st.kind}" title="${esc(st.label)}">${esc(st.label)}</span>
+    ${incompleteIds.has(s.id)
+      ? ` <span class="chip info" data-tip="files missing or still arriving"
+             title="files missing or still arriving"><span class="dot">i</span>incomplete?</span>`
+      : ""}</td>
+  </tr>`;
+  if (open) {
+    html += `<tr class="detail-row"><td colspan="8">
+      files ${s.n_files} · eV dirs ${s.n_ev ?? "?"} ·
+      ref class ${esc(s.ref_class || "none")} · role ${esc(s.role || "?")}
+      ${isGen12() && s.command ? `· <code>${esc(s.command)}</code>` : ""}
+      ${s.verdict ? ` · I0 verdict ${esc(s.verdict)}` : ""}
+      ${s.norm_status ? ` · product ${esc(s.norm_status)} (${esc(s.method || "")})` : ""}
+    </td></tr>`;
+  }
+  return html;
+}
+
+function renderScans() {
+  const rows = visibleScans();
+  $("scanCount").textContent = `${rows.length} of ${proj.scans.length} scans`;
+  const tb = $("scanTable").querySelector("tbody");
+  if (!proj.scans.length) {
+    tb.innerHTML = `<tr><td colspan="8" style="padding:20px">
+      <div class="empty"><div class="title">no scans in this project yet</div>
+      The catalogue has not found scan data under this project's folder.
+      Files may still be arriving — run a rescan, or check that the
+      transfer finished.</div></td></tr>`;
+    return;
+  }
+  if ($("fGroup").checked) {
+    const groups = new Map();
+    for (const s of rows) {
+      const e = edgeLabel(s);
+      if (!groups.has(e)) groups.set(e, []);
+      groups.get(e).push(s);
+    }
+    let html = "";
+    for (const [edge, list] of [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
+      const col = collapsed.has(edge);
+      html += `<tr class="group-row" data-group="${esc(edge)}">
+        <td colspan="8">${col ? "▸" : "▾"} ${esc(edge)}
+        <span class="cnt">(${list.length})</span></td></tr>`;
+      if (!col) html += list.map(scanRow).join("");
+    }
+    tb.innerHTML = html;
+    tb.querySelectorAll("tr.group-row").forEach(tr =>
+      tr.addEventListener("click", () => {
+        const g = tr.dataset.group;
+        collapsed.has(g) ? collapsed.delete(g) : collapsed.add(g);
+        renderScans();
+      }));
+  } else {
+    if (!rows.length) {
+      tb.innerHTML = `<tr><td colspan="8" class="dim" style="padding:16px">
+        no scans match the filters —
+        <a href="#" id="clearFilters">clear filters</a></td></tr>`;
+      $("clearFilters").addEventListener("click", e => {
+        e.preventDefault();
+        $("fType").value = ""; $("fEdge").value = ""; $("fStatus").value = "";
+        $("fSearch").value = "";
+        setUrlState({ type: "", edge: "", status: "", q: "" });
+        renderScans();
+      });
+    } else {
+      tb.innerHTML = rows.map(scanRow).join("");
+    }
+  }
+  tb.querySelectorAll("tr.clickable").forEach(tr =>
+    tr.addEventListener("click", e => {
+      if (e.target.closest("select")) return;
+      const id = Number(tr.dataset.id);
+      expanded.has(id) ? expanded.delete(id) : expanded.add(id);
+      renderScans();
+    }));
+  // edge / role overrides share one write endpoint (PUT classify). After
+  // a write the census is refetched and the table re-rendered from it, so
+  // the control shows the effective value the server computes; on failure
+  // the re-render snaps the control back to the stored state.
+  async function classify(id, body, okMsg) {
+    try {
+      await api(`/api/normalization/${encodeURIComponent(census.project)}` +
+                `/classify/${id}`, { method: "PUT", body });
+      await reloadCensus();
+      renderScans();
+      toast(okMsg, "success", 2500);
+    } catch (exc) {
+      toast(`could not save: ${exc.message}`, "error");
+      renderScans();
+    }
+  }
+  tb.querySelectorAll("select.edgeSel").forEach(sel =>
+    sel.addEventListener("change", () => {
+      const id = Number(sel.dataset.scan);
+      classify(id, { edge: sel.value },
+               `edge of scan ${id} set to ${sel.value}`);
+    }));
+  tb.querySelectorAll("select.roleSel").forEach(sel =>
+    sel.addEventListener("change", () => {
+      const id = Number(sel.dataset.scan);
+      const role = sel.value || null;   // "" clears back to the inference
+      classify(id, { role },
+               role ? `scan ${id} marked as ${role} — it joins the ` +
+                      `project's standards list`
+                    : `role override cleared for scan ${id}`);
+    }));
+  markSort();
+}
+
+function markSort() {
+  document.querySelectorAll("#scanTable th[data-sort]").forEach(th => {
+    const active = th.dataset.sort === sortCol;
+    const base = th.textContent.replace(/[▲▼]\s*$/, "").trim();
+    th.textContent = active ? base + (sortDir === "asc" ? " ▲" : " ▼") : base;
+  });
+}
+
+// scans or groups, per the project's generation and the grouping pass
+function renderMain() {
+  updateGrpBanner();
+  const th = $("scanHead").querySelector("th[data-sort='name']");
+  if (th) th.textContent = groupsMode() ? "group" : "scan";
+  if (groupsMode()) renderGroupList();
+  else renderScans();
+}
+
+function renderProcessed() {
+  const rows = proj.processed || [];
+  $("procCount").textContent =
+    `— ${rows.length} report files in ${new Set(rows.map(r => r.exp)).size} experiments`;
+  const tb = $("procTable").querySelector("tbody");
+  if (!rows.length) {
+    tb.innerHTML = `<tr><td colspan="5" class="dim" style="padding:16px">
+      no processed data for this project</td></tr>`;
+    return;
+  }
+  const groups = new Map();
+  for (const r of rows) {
+    if (!groups.has(r.exp)) groups.set(r.exp, []);
+    groups.get(r.exp).push(r);
+  }
+  let html = "";
+  for (const [exp, list] of groups) {
+    html += `<tr class="group-row"><td colspan="5">${esc(exp)}
+      <span class="cnt">(${list.length} reports)</span></td></tr>`;
+    html += list.map(r => `<tr>
+      <td class="dim">${esc(r.exp)}</td><td>${esc(r.report)}</td>
+      <td class="dim">${esc(r.scan_ref || "")}</td>
+      <td class="num">${(r.bytes / 2**20).toFixed(1)} MiB</td>
+      <td class="dim nowrap">${(r.mtime || "").slice(0, 16)}</td></tr>`).join("");
+  }
+  tb.innerHTML = html;
+}
+
+// ---------------- normalization summary ----------------
+
+function renderNorm() {
+  if (!census) {
+    $("normCounts").innerHTML = "";
+    $("normEmpty").hidden = false;
+    return;
+  }
+  const c = census;
+  $("normEmpty").hidden = c.n_analyzed > 0;
+  const cards = [
+    ["scans", c.n_scans], ["analysed", c.n_analyzed],
+    ["references", c.n_references], ["standards", c.n_standards],
+    ["I0 good", c.n_good], ["I0 contaminated", c.n_contaminated],
+  ];
+  $("normCounts").innerHTML = cards.map(([l, v]) =>
+    `<div class="card"><div class="big">${v}</div><div class="dim">${l}</div></div>`
+  ).join("");
+}
+
+// ---------------- incomplete transfers (phase 4) ----------------
+
+let incompleteTimer = null;
+
+async function checkIncomplete() {
+  const host = $("incompleteHost");
+  let d;
+  try {
+    d = await api(`/api/project/${encodeURIComponent(PROJECT)}/incomplete`);
+  } catch {
+    return;                       // non-fatal: the table works without it
+  }
+  const bad = d.incomplete || [];
+  incompleteIds = new Set(bad.map(x => x.scan_id));
+  if (proj && proj.scans.length) renderMain();   // mark the rows
+  if (!bad.length) {
+    host.innerHTML = "";
+    return;
+  }
+  const nMissing = bad.filter(x => x.reason === "missing").length;
+  const sample = bad.slice(0, 8).map(x =>
+    `<li><code>${esc(x.name)}</code> <span class="dim">— ${esc(x.detail)}</span></li>`
+  ).join("");
+  host.innerHTML = `
+    <div class="banner warn">
+      <div class="title">${bad.length} scan${bad.length === 1 ? "" : "s"} look
+        incomplete${nMissing ? ` (${nMissing} directory not found)` : ""}
+        — transfer in progress?</div>
+      <ul style="margin:6px 0 6px 18px;padding:0">${sample}
+        ${bad.length > 8 ? `<li class="dim">… and ${bad.length - 8} more</li>` : ""}
+      </ul>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="btn sm" id="incRecheck">Re-check</button>
+        <button class="btn sm" id="incRescan">Rescan catalogue</button>
+        <span class="dim" id="incStatus"></span>
+      </div>
+    </div>`;
+  $("incRecheck").addEventListener("click", checkIncomplete);
+  $("incRescan").addEventListener("click", async () => {
+    const st = $("incStatus");
+    try {
+      await api("/api/rescan", { method: "POST" });
+      st.textContent = "rescan started — this takes a few minutes…";
+      $("incRescan").disabled = true;
+      clearInterval(incompleteTimer);
+      incompleteTimer = setInterval(async () => {
+        try {
+          const r = await api("/api/rescan/status");
+          if (!r.running) {
+            clearInterval(incompleteTimer);
+            st.textContent = `rescan finished (exit ${r.returncode})`;
+            checkIncomplete();
+          }
+        } catch { /* keep polling */ }
+      }, 5000);
+    } catch (exc) {
+      st.textContent = `rescan failed: ${exc.message}`;
+    }
+  });
+}
+
+// ---------------- gen1/2 groups (GEN12_PLAN G0b) ----------------
+
+let grpData = null;          // /api/project/{name}/groups
+let grpTimer = null;
+let grpExpanded = new Set(); // group ids with an open detail row
+const grpMembers = new Map(); // gid -> /api/group/{gid} (lazy, cached)
+
+function fmtGap(s) {
+  if (s == null) return "–";
+  if (s < 90) return Math.round(s) + "s";
+  if (s < 5400) return (s / 60).toFixed(s < 600 ? 1 : 0) + "m";
+  return (s / 3600).toFixed(1) + "h";
+}
+
+// same convention as the server's _fmt_bytes, for the member rows
+function fmtBytes(n) {
+  if (n == null) return "–";
+  for (const [u, d] of [["TiB", 2**40], ["GiB", 2**30],
+                        ["MiB", 2**20], ["KiB", 2**10]])
+    if (n >= d) return (n / d).toFixed(2) + " " + u;
+  return n + " B";
+}
+
+// the grouping pass' banner: visible until the groups exist, while a
+// (re)compute runs, or after a failure
+function updateGrpBanner() {
+  const job = grpData ? grpData.job : null;
+  const running = !!(job && job.running);
+  const hasGroups = !!(grpData && (grpData.groups || []).length);
+  const noNxs = !!(grpData && !grpData.n_files);
+  const failed = !!(job && job.error && !running);
+  $("grpBanner").hidden =
+    !(isGen12() && !noNxs && (!hasGroups || running || failed));
+  $("grpRecompute").hidden =
+    !(isGen12() && !noNxs && hasGroups && !running);
+  if ($("grpBanner").hidden) return;
+  $("grpRun").hidden = running;
+  $("grpCancel").hidden = !running;
+  const t = $("grpBannerTitle"), b = $("grpBannerBody");
+  if (running) {
+    t.textContent = "Computing groups…";
+    b.textContent = "One pass reads every file's command once; when it " +
+                    "finishes, the list switches to the groups themselves.";
+  } else if (failed) {
+    t.textContent = "Grouping failed";
+    b.textContent = job.error;
+  } else {
+    t.textContent = "Groups not computed yet";
+    b.textContent =
+      "A group is a run of consecutive scans with the same command and the " +
+      "same sample - one measurement session, the same rule the beamline's " +
+      "LIMS used to group frames. Long pauses inside a run are shown, never " +
+      "silently split. The pass also fills in each file's type. Until it " +
+      "runs, the list shows individual files.";
+  }
+}
+
+function grpJobUi(job) {
+  const running = !!(job && job.running);
+  let txt = "";
+  if (running) {
+    txt = `computing… ${job.done}/${job.total}` +
+          (job.current ? ` (${job.current})` : "");
+  } else if (job && job.finished) {
+    txt = job.error ? `failed: ${job.error}`
+      : job.cancelled ? "cancelled (nothing stored)"
+      : `computed ${job.n_groups ?? "?"} groups` +
+        (job.n_unreadable ? `, ${job.n_unreadable} unreadable file(s)` : "") +
+        ` · ${job.finished}`;
+  }
+  $("grpStatus").textContent = txt;
+  updateGrpBanner();
+}
+
+// the grouping pass: the banner's button, or the toolbar's recompute link
+async function startGrpRun() {
+  try {
+    const r = await api(`/api/project/${encodeURIComponent(PROJECT)}` +
+                        `/groups/run`, { method: "POST" });
+    grpJobUi(r.state);
+    pollGroups();
+  } catch (exc) {
+    toast(`could not start grouping: ${exc.message}`, "error");
+  }
+}
+
+async function cancelGrpRun() {
+  try {
+    await api(`/api/project/${encodeURIComponent(PROJECT)}` +
+              `/groups/run`, { method: "DELETE" });
+    $("grpStatus").textContent = "cancelling…";
+  } catch (exc) {
+    toast(`could not cancel: ${exc.message}`, "error");
+  }
+}
+
+async function loadGroups() {
+  try {
+    grpData = await api(`/api/project/${encodeURIComponent(PROJECT)}/groups`);
+  } catch (exc) {
+    grpData = null;
+    showError($("scanTable"), exc, { title: "could not load groups" });
+    return;
+  }
+  grpJobUi(grpData.job);
+  renderMain();
+  if (grpData.job && grpData.job.running) pollGroups();
+}
+
+function pollGroups() {
+  clearInterval(grpTimer);
+  let fails = 0;
+  grpTimer = setInterval(async () => {
+    try {
+      const d = await api(`/api/project/${encodeURIComponent(PROJECT)}/groups`);
+      fails = 0;
+      const wasRunning = !!(grpData && grpData.job && grpData.job.running);
+      if (d.job && d.job.running) { grpJobUi(d.job); return; }
+      clearInterval(grpTimer);
+      grpTimer = null;
+      grpData = d;
+      grpJobUi(d.job);
+      // the pass also backfilled scan types: refresh the project too
+      try { proj = await api("/api/project/" + encodeURIComponent(PROJECT)); }
+      catch { /* keep what we have */ }
+      renderMain();
+      if (wasRunning && (d.groups || []).length && !(d.job || {}).error)
+        toast(`computed ${(d.groups || []).length} groups`, "success", 3000);
+    } catch (exc) {
+      // transient poll failures keep trying; a server restart/redeploy
+      // must not leave a stale "computing…" indicator up forever
+      if (++fails >= 5) {
+        clearInterval(grpTimer);
+        grpTimer = null;
+        $("grpStatus").textContent =
+          `status unavailable (${exc.message}) — reload the page`;
+      }
+    }
+  }, 2000);
+}
+
+function visibleGroups() {
+  let rows = (grpData && grpData.groups) ? [...grpData.groups] : [];
+  const fType = $("fType").value, fStatus = $("fStatus").value;
+  const q = $("fSearch").value.trim().toLowerCase();
+  if (fType)
+    rows = rows.filter(g => g.kind === fType ||
+                            (fType === "unknown" && g.kind === "other"));
+  // gen1/2 files are not analysed by the normalization page: every
+  // group's status is "n/a", so only that filter can match
+  if (fStatus) rows = rows.filter(() => fStatus === "not_applicable");
+  if (q) rows = rows.filter(g => rowMatches(g, q));
+  return sortRows(rows);
+}
+
+function groupRow(g) {
+  const open = grpExpanded.has(g.id);
+  const unreadable = !g.command && g.n_files === 1;
+  const kTxt = unreadable ? "unreadable"
+    : g.kind === "stack" ? "Stack" : g.kind === "map" ? "Map" : "OTH";
+  const tip = `${g.kind || "?"}${g.lims_type ? " · " + g.lims_type : ""}` +
+    (g.command ? `\n${g.command}` : "");
+  const name = g.sample_name || g.sample || "";
+  const badge = g.n_files > 1 ? ` <span class="cnt">(${g.n_files})</span>` : "";
+  let html = `<tr class="clickable" data-gid="${g.id}"
+       title="click to expand - the name opens the synthesized group">
+    <td class="name-cell" title="${esc(name)}">
+      ${open ? "▾ " : "▸ "}<a href="/dataset/${-g.id}"
+      title="open the synthesized group in the dataset viewer">${esc(name || "–")}</a>${badge}</td>
+    <td><span class="typeTxt" data-tip="${esc(tip)}">${kTxt}</span></td>
+    <td class="dim" title="no edge metadata in the gen1/2 archive">–</td>
+    <td class="dim" title="no role metadata in the gen1/2 archive">–</td>
+    <td class="dim">${g.ev_min != null
+      ? `${(+g.ev_min).toFixed(2)} – ${(+g.ev_max).toFixed(2)} eV` : "–"}</td>
+    <td class="num dim nowrap" title="${g.bytes != null ? g.bytes + " bytes on disk (members' total)" : "size unknown"}">${esc(g.bytes_h || "-")}</td>
+    <td class="dim nowrap" title="last: ${esc((g.last_ts || "").slice(0, 16))}">${esc((g.first_ts || "").slice(0, 16))}</td>
+    <td><span class="chip neutral" title="gen1/2 files are not analysed by the normalization page">n/a</span></td>
+  </tr>`;
+  if (open) html += groupDetail(g);
+  return html;
+}
+
+function groupDetail(g) {
+  const d = grpMembers.get(g.id);
+  if (!d)
+    return `<tr class="detail-row"><td colspan="8" class="dim">loading…</td></tr>`;
+  if (d.error)
+    return `<tr class="detail-row"><td colspan="8">
+      could not load the member files: ${esc(d.error)}</td></tr>`;
+  const list = (d.members || []).map(m => {
+    const when = (m.ts || "").slice(0, 16);
+    const size = m.bytes != null ? " · " + fmtBytes(m.bytes) : "";
+    return `<li><a href="/dataset/${m.id}">${esc(m.name || "?" + m.id)}</a>
+      <span class="dim">${esc(when)}${size}</span></li>`;
+  }).join("");
+  return `<tr class="detail-row"><td colspan="8">
+    command <code>${esc(g.command || "(none)")}</code> ·
+    ${esc((g.first_ts || "").slice(0, 16))} → ${esc((g.last_ts || "").slice(0, 16))} ·
+    median gap ${fmtGap(g.med_gap_s)} · max gap ${fmtGap(g.max_gap_s)}
+    <ul style="margin:6px 0 0 18px;padding:0">${list}</ul>
+  </td></tr>`;
+}
+
+function renderGroupList() {
+  const tb = $("scanTable").querySelector("tbody");
+  const all = (grpData && grpData.groups) || [];
+  const rows = visibleGroups();
+  $("scanCount").textContent =
+    `${rows.length} of ${all.length} groups · ${grpData.n_files} files`;
+  if (!rows.length) {
+    tb.innerHTML = `<tr><td colspan="8" class="dim" style="padding:16px">
+      no groups match the filters —
+      <a href="#" id="clearFilters">clear filters</a></td></tr>`;
+    $("clearFilters").addEventListener("click", e => {
+      e.preventDefault();
+      $("fType").value = ""; $("fEdge").value = ""; $("fStatus").value = "";
+      $("fSearch").value = "";
+      setUrlState({ type: "", edge: "", status: "", q: "" });
+      renderMain();
+    });
+    return;
+  }
+  tb.innerHTML = rows.map(groupRow).join("");
+  tb.querySelectorAll("tr.clickable").forEach(tr =>
+    tr.addEventListener("click", e => {
+      if (e.target.closest("a") || e.target.closest("select")) return;
+      const gid = Number(tr.dataset.gid);
+      const wasOpen = grpExpanded.has(gid);
+      wasOpen ? grpExpanded.delete(gid) : grpExpanded.add(gid);
+      renderMain();
+      // members are fetched on first expand, then cached
+      if (!wasOpen && !grpMembers.has(gid)) {
+        api(`/api/group/${gid}`).then(
+          d => grpMembers.set(gid, d),
+          exc => grpMembers.set(gid, { error: exc.message }),
+        ).then(() => { if (grpExpanded.has(gid)) renderMain(); });
+      }
+    }));
+  markSort();
+}
+
+// ---------------- boot ----------------
+
+async function boot() {
+  const st = getUrlState();
+  $("fType").value = st.type || "";
+  $("fEdge").value = st.edge || "";
+  $("fStatus").value = st.status || "";
+  $("fGroup").checked = st.group === "1";
+  $("fSearch").value = st.q || "";
+
+  try {
+    proj = await api("/api/project/" + encodeURIComponent(PROJECT));
+  } catch (exc) {
+    if (exc.status === 404) {
+      $("projCard").innerHTML =
+        `<div class="empty"><div class="title">project not found</div>
+         ${esc(exc.message)} — <a href="/">back to projects</a></div>`;
+    } else {
+      showError($("projCard"), exc,
+                { title: "could not load this project",
+                  next: "check the server is running, then reload the page" });
+    }
+    return;
+  }
+  try {
+    census = await api("/api/normalization/" +
+                       encodeURIComponent(PROJECT) + "/census");
+  } catch { census = null; }   // normalization table may not exist yet
+
+  await initPage({ crumbs: [
+    { label: "Projects", href: "/" },
+    { label: proj.name },
+  ] });
+  renderCard();
+
+  // Gen 1/2: the groups decide what the list shows - load them before the
+  // first render. Edge / group-by-edge are gen3 concepts: hidden here.
+  if (isGen12()) {
+    $("fEdge").parentElement.hidden = true;
+    $("fGroup").parentElement.hidden = true;
+    $("grpRun").addEventListener("click", startGrpRun);
+    $("grpCancel").addEventListener("click", cancelGrpRun);
+    $("grpRecompute").addEventListener("click", e => {
+      e.preventDefault();
+      startGrpRun();
+    });
+    await loadGroups();
+  }
+
+  renderNorm();
+  renderProcessed();
+
+  // edge filter options from the census
+  if (census) {
+    const edges = [...new Set(census.scans.map(s => s.edge).filter(Boolean))].sort();
+    $("fEdge").innerHTML = `<option value="">all</option>` +
+      edges.map(e => `<option>${esc(e)}</option>`).join("");
+  }
+
+  // filters / grouping / sort
+  const onFilter = () => {
+    setUrlState({ type: $("fType").value, edge: $("fEdge").value,
+                  status: $("fStatus").value,
+                  group: $("fGroup").checked ? "1" : "",
+                  q: $("fSearch").value.trim() });
+    renderMain();
+  };
+  for (const id of ["fType", "fEdge", "fStatus", "fGroup"])
+    $(id).addEventListener("change", onFilter);
+  // search filters as you type; debounced so a large list does not re-render
+  // on every keystroke (setUrlState replaces state, so no history spam)
+  let searchTimer = null;
+  $("fSearch").addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(onFilter, 150);
+  });
+  // delegated: the first header swaps between "scan" and "group" per render
+  $("scanHead").addEventListener("click", e => {
+    const th = e.target.closest("th[data-sort]");
+    if (!th) return;
+    const col = th.dataset.sort;
+    if (sortCol === col) sortDir = sortDir === "asc" ? "desc" : "asc";
+    else {
+      sortCol = col;
+      sortDir = ["name", "edge", "command"].includes(col) ? "asc" : "desc";
+    }
+    renderMain();
+  });
+
+  renderMain();
+  checkIncomplete();   // non-blocking: the table works without it
+}
+
+boot().catch(exc => showError(document.querySelector("main") || document.body,
+                              exc, { title: "could not load this project" }));
+</script>
+</body>
+</html>

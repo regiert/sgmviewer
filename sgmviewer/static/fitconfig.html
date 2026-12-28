@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fit configuration</title>
+<script src="/static/vendor/plotly.min.js"></script>
+<link rel="stylesheet" href="/static/shared/components.css">
+<style>
+  /* page palette aliases -> shared tokens (single source: tokens.css) */
+  body { --fg: var(--text); --acc: var(--accent); }
+
+  header.fc-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 10px 16px; border-bottom: 1px solid var(--line);
+    background: var(--panel); position: sticky; top: 0; z-index: 10; }
+  header.fc-head .brand { color: var(--text); text-decoration: none; font-weight: 600; }
+  header.fc-head .brand:hover { color: var(--accent); }
+  header.fc-head .crumbs { color: var(--dim); font-size: var(--fs-sm); }
+
+  main.fc { display: grid; grid-template-columns: minmax(440px, 640px) minmax(0, 1fr);
+    gap: 12px; padding: 12px 16px; align-items: start; }
+  @media (max-width: 1000px) { main.fc { grid-template-columns: 1fr; } }
+
+  .panel { background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 12px; min-width: 0; }
+  .panel h2 { font-size: var(--fs-md); margin: 0 0 8px; font-weight: 600; }
+  .panel h2 .sub { font-weight: 400; font-size: var(--fs-xs); color: var(--dim); }
+
+  /* ---- periodic table ---- */
+  #ptGrid { display: grid; grid-template-columns: repeat(18, minmax(0, 1fr));
+    grid-template-rows: repeat(7, 1fr) 8px repeat(2, 1fr); gap: 3px; }
+  .ptCell { position: relative; border: 1px solid var(--line2); border-radius: 5px;
+    background: var(--panel2); color: var(--text); font: inherit; cursor: pointer;
+    padding: 2px 1px; text-align: center; min-width: 0; line-height: 1.15; }
+  .ptCell .sym { display: block; font-size: 13px; font-weight: 600; }
+  .ptCell .shl { display: block; font-size: 9px; color: var(--dim); }
+  .ptCell.ptNone { background: transparent; border-color: var(--line);
+    color: var(--faint); cursor: default; }
+  .ptCell.ptGrey { background: #232a33; border-color: #39424e; color: var(--dim); }
+  .ptCell.ptGrey .shl { color: var(--faint); }
+  .ptCell.ptSel { background: var(--accent-dim); border-color: var(--accent); color: #fff; }
+  .ptCell.ptSel .shl { color: #cfe3f5; }
+  .ptCell .sug { position: absolute; top: 0; right: 2px; font-size: 9px;
+    color: var(--accent2); }
+  .ptPtr { border: 1px dashed var(--line); border-radius: 5px; color: var(--faint);
+    font-size: 9px; display: flex; align-items: center; justify-content: center;
+    min-width: 0; overflow: hidden; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 10px;
+    font-size: var(--fs-xs); color: var(--dim); }
+  .legend .sw { display: inline-block; width: 11px; height: 11px; border-radius: 3px;
+    vertical-align: -1px; margin-right: 4px; border: 1px solid var(--line2); }
+
+  /* feature toggles */
+  .featChip { border: 1px solid var(--line2); border-radius: 6px;
+    background: var(--panel2); color: var(--text); font: inherit;
+    font-size: var(--fs-sm); padding: 4px 10px; cursor: pointer; }
+  .featChip.on { background: var(--accent-dim); border-color: var(--accent); color: #fff; }
+
+  /* toggle group (y axis) */
+  .tgl { display: inline-flex; border: 1px solid var(--line); border-radius: 6px;
+    overflow: hidden; }
+  .tgl .btn { border: 0; border-radius: 0; }
+  .tgl .btn + .btn { border-left: 1px solid var(--line); }
+  .btn.on { background: var(--accent); color: #08111d; border-color: var(--accent); }
+
+  /* start-intensity sliders */
+  .startRow { display: grid; grid-template-columns: 120px 1fr 56px; gap: 8px;
+    align-items: center; font-size: var(--fs-sm); margin: 3px 0; }
+  .startRow .val { text-align: right; color: var(--dim);
+    font-variant-numeric: tabular-nums; }
+  input[type=range] { vertical-align: middle; width: 100%; }
+
+  /* saved-config chips */
+  .cfgChip { display: inline-flex; align-items: center; gap: 6px;
+    background: var(--panel2); border: 1px solid var(--line2); border-radius: 10px;
+    padding: 2px 8px; font-size: var(--fs-xs); color: var(--text); }
+  .cfgChip .load { background: none; border: none; color: var(--text); cursor: pointer;
+    font: inherit; padding: 0; }
+  .cfgChip .load:hover { color: var(--accent); }
+  .cfgChip .del { background: none; border: none; color: var(--dim); cursor: pointer;
+    font: inherit; padding: 0 2px; }
+  .cfgChip .del:hover { color: var(--red); }
+
+  #trialPlot { min-height: 380px; }
+</style>
+</head>
+<body>
+<header class="fc-head">
+  <a class="brand" href="/">SGM viewer</a>
+  <span class="crumbs" id="crumbs">fit configuration…</span>
+  <span class="dim" id="scanInfo" style="font-size:var(--fs-sm)"></span>
+  <span style="margin-left:auto;display:inline-flex;align-items:center;gap:8px"
+        title="y axis of the trial-fit spectrum (shared with the dataset page's XRF view; the dataset page remembers it in the link)">
+    <span class="dim">y&nbsp;axis</span>
+    <span class="tgl">
+      <button id="yscaleLog" class="btn sm on"
+        title="logarithmic counts axis (default)">log</button>
+      <button id="yscaleLin" class="btn sm"
+        title="linear counts axis">linear</button>
+    </span>
+  </span>
+</header>
+<main class="fc">
+  <section class="panel">
+    <h2>Elements <span class="sub" id="evNote"></span></h2>
+    <div id="ptGrid"></div>
+    <div class="legend">
+      <span><span class="sw" style="background:var(--accent-dim);border-color:var(--accent)"></span>selected</span>
+      <span><span class="sw" style="background:var(--panel2)"></span>excitable — click to select</span>
+      <span><span class="sw" style="background:#232a33"></span>not excitable at this energy (greyed, still selectable)</span>
+      <span><span class="sw" style="background:transparent"></span>no line in the fit library</span>
+      <span style="color:var(--accent2)">★ Phase&nbsp;C peak evidence</span>
+    </div>
+    <h2 style="margin-top:14px">Model features</h2>
+    <div id="featRow" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+  </section>
+  <section class="panel">
+    <h2>Trial fit <span class="sub" id="fitNote"></span></h2>
+    <div id="trialPlot"></div>
+    <div class="dim" style="font-size:var(--fs-xs);margin:6px 0 2px">
+      Start intensity = multiplier of the plain-fit amplitude of each line.
+      ×1.00 reproduces the plain NNLS fit exactly; off-centre values steer only
+      overlapping amplitudes. This window only previews — the production map
+      fit stays plain NNLS until you press “run fit” on the dataset page.
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0">
+      <button class="btn sm" id="scaleHalf" title="multiply every start by ½">×0.5 all</button>
+      <button class="btn sm" id="scaleDbl" title="multiply every start by 2">×2 all</button>
+      <button class="btn sm" id="startReset" title="set every start back to ×1.00">reset ×1</button>
+      <span class="dim" id="startNote" style="font-size:var(--fs-xs)"></span>
+    </div>
+    <div id="startRows"></div>
+    <h2 style="margin-top:14px">Saved configurations</h2>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <input type="text" id="cfgName" placeholder="name" maxlength="64" style="width:180px">
+      <input type="text" id="cfgNote" placeholder="note (optional)" maxlength="512" style="flex:1;min-width:160px">
+      <button class="btn primary sm" id="cfgSave"
+        title="save the current selection, start intensities and y scale under this name">save</button>
+    </div>
+    <div id="cfgChips" style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"></div>
+    <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <label class="dim" style="font-size:var(--fs-sm)" for="tplSel">template:</label>
+      <select id="tplSel" style="max-width:420px">
+        <option value="">— pick a saved configuration from any scan —</option>
+      </select>
+      <span class="dim" style="font-size:var(--fs-xs)">applying loads it into the
+      editor; saving stays explicit</span>
+    </div>
+  </section>
+</main>
+<div id="toasts"></div>
+<script src="/static/dataset/fitconfig.js"></script>
+</body>
+</html>

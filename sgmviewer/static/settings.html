@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>settings</title>
+<link rel="stylesheet" href="/static/shared/components.css">
+<style>
+  /* page-specific only; design system comes from shared/components.css */
+  .set-grid { display: grid; grid-template-columns: repeat(auto-fit,
+              minmax(150px, 1fr)); gap: var(--sp-3); margin-bottom: var(--sp-4); }
+  .set-grid .card .big { font-size: var(--fs-lg); font-weight: 600; }
+  .set-grid .card .l { font-size: var(--fs-xs); color: var(--dim); }
+  .dd-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+            margin: var(--sp-3) 0; }
+  .dd-row input { flex: 1; min-width: 260px; }
+  .recents { display: flex; gap: 6px; flex-wrap: wrap; margin-top: var(--sp-2); }
+  .recents .chip { cursor: pointer; }
+  .kv { display: grid; grid-template-columns: 180px 1fr; gap: 4px var(--sp-3);
+        font-size: var(--fs-sm); }
+  .kv .k { color: var(--dim); }
+  code.path { word-break: break-all; }
+</style>
+</head>
+<body>
+<header id="app-header"></header>
+
+<main>
+  <div class="card mb-4" id="instanceCard"><div class="skeleton" style="height:34px"></div></div>
+
+  <div class="card mb-4" id="ddCard" hidden>
+    <div class="title" style="font-weight:600;margin-bottom:6px">Data directory</div>
+    <div id="ddBody"></div>
+  </div>
+
+  <div class="card" id="diagCard">
+    <div class="title" style="font-weight:600;margin-bottom:6px">Diagnostics</div>
+    <p class="dim" style="font-size:var(--fs-sm);margin-top:0">
+      If something looks wrong, copy the diagnostics bundle and send it to
+      the beamline. It contains versions and the last request — no data.
+    </p>
+    <p style="margin-bottom:0"><button class="btn" id="diagBtn">Copy diagnostics</button></p>
+  </div>
+</main>
+
+<script type="module">
+import { api, esc, initPage, config, toast, showError, copyToClipboard,
+         diagnosticsText }
+  from "/static/shared/app.js";
+
+const $ = id => document.getElementById(id);
+
+// ---------------- instance info ----------------
+
+function renderInstance() {
+  const cells = [
+    ["mode", config.mode === "staff" ? "staff (on-site)" : "user (laptop)"],
+    ["layout", config.layout],
+    ["data directory", config.data_root || "(none chosen)"],
+    ["app version", config.version || "?"],
+    ["sgmcore", config.sgmcore_version || "?"],
+    ["calibration profiles", config.profiles_latest || "(none logged)"],
+  ];
+  $("instanceCard").innerHTML =
+    `<div class="set-grid">` +
+    cells.map(([l, v]) =>
+      `<div class="card"><div class="big">${esc(v)}</div><div class="l">${esc(l)}</div></div>`
+    ).join("") + `</div>`;
+}
+
+// ---------------- data-directory setup / change ----------------
+
+let scanTimer = null;
+
+function renderDataDir() {
+  // staff mode: read-only note; user mode: full change flow
+  if (config.mode !== "user") {
+    $("ddCard").hidden = false;
+    $("ddBody").innerHTML =
+      `<p class="dim" style="margin:0">This instance runs in staff mode: the
+       data directory is the beamline root, set by the operator at launch.</p>`;
+    return;
+  }
+  $("ddCard").hidden = false;
+  const recents = (config.recents || []).filter(r => r !== config.data_root);
+  $("ddBody").innerHTML = `
+    <p class="dim" style="margin-top:0">
+      ${config.data_root
+        ? `Current data directory: <code class="path">${esc(config.data_root)}</code>`
+        : `No data directory is chosen yet. Point this instance at the folder
+           that contains your project folders (your Globus download).`}
+    </p>
+    <div class="dd-row">
+      <input id="ddPath" type="text" spellcheck="false"
+             placeholder="/Users/you/Downloads/sgm-data"
+             value="${esc(config.data_root || "")}">
+      <label style="font-size:var(--fs-sm);color:var(--dim)">
+        <input type="checkbox" id="ddScan" checked> rescan afterwards
+      </label>
+      <button class="btn primary" id="ddGo">
+        ${config.data_root ? "Change" : "Choose folder"}</button>
+    </div>
+    <div id="ddMsg"></div>
+    ${recents.length ? `<div class="recents">
+      <span class="dim" style="font-size:var(--fs-xs)">recent:</span>
+      ${recents.map(r => `<span class="chip info" data-path="${esc(r)}"
+         title="use this folder">${esc(r)}</span>`).join("")}
+    </div>` : ""}`;
+
+  $("ddGo").addEventListener("click", applyDataDir);
+  $("ddPath").addEventListener("keydown", e => {
+    if (e.key === "Enter") applyDataDir();
+  });
+  document.querySelectorAll(".recents .chip").forEach(ch =>
+    ch.addEventListener("click", () => { $("ddPath").value = ch.dataset.path; }));
+}
+
+async function applyDataDir() {
+  const path = $("ddPath").value.trim();
+  const msg = $("ddMsg");
+  msg.innerHTML = "";
+  if (!path) { toast("enter a folder path first", "error"); return; }
+  const wantScan = $("ddScan").checked;
+  $("ddGo").disabled = true;
+  let d;
+  try {
+    d = await api("/api/datadir", { method: "POST", body: { path, scan: wantScan } });
+  } catch (exc) {
+    $("ddGo").disabled = false;
+    showError(msg, exc, { title: "could not use that folder",
+                          next: "check the path exists and is readable, then retry" });
+    return;
+  }
+  // reflect the new state immediately
+  config.data_root = d.data_root;
+  config.needs_data_dir = false;
+  config.recents = d.recents || config.recents;
+  renderInstance();
+  if (d.n_projects_hint === 0) {
+    toast("no scan data found under that folder yet — files may still be arriving",
+          "error", 7000);
+  }
+  if (wantScan && d.scan && d.scan.status === "started") {
+    pollScan();
+  } else {
+    $("ddGo").disabled = false;
+    renderDataDir();
+    toast("data directory updated", "good");
+  }
+}
+
+function pollScan() {
+  const msg = $("ddMsg");
+  msg.innerHTML = `<div class="banner"><div class="title">scanning your
+    folder…</div><span class="dim" id="ddElapsed">this can take a few
+    minutes for large downloads</span></div>`;
+  const t0 = Date.now();
+  clearInterval(scanTimer);
+  scanTimer = setInterval(async () => {
+    $("ddElapsed") && ($("ddElapsed").textContent =
+      `elapsed ${Math.round((Date.now() - t0) / 1000)} s — large downloads can take a while`);
+    let r;
+    try { r = await api("/api/rescan/status"); }
+    catch { return; }   // keep polling
+    if (!r.running) {
+      clearInterval(scanTimer);
+      $("ddGo").disabled = false;
+      renderDataDir();
+      toast(r.returncode === 0
+              ? "scan finished — browse your projects"
+              : `scan finished with errors (exit ${r.returncode})`,
+            r.returncode === 0 ? "good" : "error", 7000);
+    }
+  }, 3000);
+}
+
+// ---------------- diagnostics ----------------
+
+$("diagBtn").addEventListener("click", async () => {
+  const ok = await copyToClipboard(diagnosticsText({ source: "settings page" }));
+  toast(ok ? "diagnostics copied to the clipboard" : "copy failed",
+        ok ? "good" : "error");
+});
+
+// ---------------- boot ----------------
+
+async function boot() {
+  await initPage({ crumbs: [
+    { label: "Projects", href: "/" },
+    { label: "settings" },
+  ] });
+  renderInstance();
+  renderDataDir();
+}
+
+boot().catch(exc => showError(document.querySelector("main") || document.body,
+                              exc, { title: "could not load settings" }));
+</script>
+</body>
+</html>

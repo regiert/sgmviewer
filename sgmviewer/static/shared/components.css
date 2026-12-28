@@ -1,0 +1,407 @@
+/* Shared UI components (UI_PLAN.md phase 1).
+   Buttons, chips, tables, cards, tabs, toasts, skeletons, banners, menus,
+   tooltips. Pages may add page-specific CSS but must not redefine these. */
+
+@import url("tokens.css");
+
+/* The hidden attribute must win over component display rules: .btn sets
+   display: inline-flex, and an author rule beats the UA's [hidden] {
+   display: none } - without this, a hidden .btn (e.g. the idle Cancel
+   button) stays on screen. */
+[hidden] { display: none !important; }
+
+/* ---------------- app shell ---------------- */
+
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  padding: 10px 22px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+}
+
+.app-header .brand {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.app-header .brand:hover { color: var(--accent); }
+
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--dim);
+  min-width: 0;
+  flex: 1;
+}
+.crumbs a { color: var(--dim); text-decoration: none; }
+.crumbs a:hover { color: var(--text); }
+.crumbs .sep { color: var(--faint); }
+.crumbs .current { color: var(--text); font-weight: 500;
+                   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.mode-badge {
+  font-size: var(--fs-xs);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line2);
+  color: var(--dim);
+  white-space: nowrap;
+}
+.mode-badge.staff { color: var(--accent2); border-color: var(--accent2); }
+
+.help-wrap { position: relative; }
+.help-btn {
+  width: 26px; height: 26px;
+  border-radius: 50%;
+  border: 1px solid var(--line2);
+  background: transparent;
+  color: var(--dim);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.help-btn:hover { color: var(--text); border-color: var(--accent); }
+
+main { padding: var(--sp-5) 22px; max-width: 1500px; margin: 0 auto; }
+
+/* ---------------- buttons ---------------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  padding: 6px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line2);
+  background: var(--panel2);
+  color: var(--text);
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.btn:hover { background: var(--panel3); border-color: var(--accent-dim); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+
+.btn.primary { background: var(--accent-dim); border-color: var(--accent-dim);
+               color: #fff; }
+.btn.primary:hover { background: var(--accent); border-color: var(--accent); }
+
+.btn.danger { color: var(--red); border-color: var(--red); background: transparent; }
+.btn.danger:hover { background: rgba(224, 108, 96, .12); }
+
+.btn.ghost { background: transparent; border-color: transparent; color: var(--dim); }
+.btn.ghost:hover { color: var(--text); background: var(--panel2); }
+
+.btn.sm { padding: 3px 9px; font-size: var(--fs-xs); }
+
+/* ---------------- chips / status system ----------------
+   icon + text + colour; never colour alone (accessibility). */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line2);
+  background: var(--panel2);
+  color: var(--dim);
+  white-space: nowrap;
+}
+.chip .dot { font-size: 11px; line-height: 1; }
+
+.chip.good       { color: var(--green); border-color: var(--green); }
+.chip.warn       { color: var(--yellow); border-color: var(--yellow); }
+.chip.bad        { color: var(--red); border-color: var(--red); }
+.chip.info       { color: var(--accent); border-color: var(--accent-dim); }
+.chip.neutral    { color: var(--dim); }
+
+/* ---------------- cards ---------------- */
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: var(--sp-4);
+}
+.card h2, .card h3 { margin: 0 0 var(--sp-3); font-size: var(--fs-md);
+                     font-weight: 600; }
+.card h3 { font-size: var(--fs-sm); color: var(--dim); text-transform: uppercase;
+           letter-spacing: .05em; }
+
+.cards { display: grid;
+         grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+         gap: var(--sp-3); }
+.cards .card { padding: var(--sp-3) var(--sp-4); }
+.cards .card .big { font-size: var(--fs-xl); font-weight: 600; }
+
+/* ---------------- tables ---------------- */
+
+table.tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+table.tbl th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--dim);
+  font-size: var(--fs-xs);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line2);
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+table.tbl th .arrow { color: var(--accent); }
+table.tbl td {
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+table.tbl tbody tr:hover { background: var(--panel2); }
+table.tbl tbody tr.clickable { cursor: pointer; }
+table.tbl td.num, table.tbl th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---------------- tabs ---------------- */
+
+.tabs {
+  display: flex;
+  gap: var(--sp-1);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: var(--sp-4);
+}
+.tabs button {
+  font: inherit;
+  font-size: var(--fs-sm);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--dim);
+  padding: var(--sp-2) var(--sp-4);
+  cursor: pointer;
+  margin-bottom: -1px;
+}
+.tabs button:hover { color: var(--text); }
+.tabs button.active { color: var(--text); border-bottom-color: var(--accent); }
+
+/* ---------------- form controls ---------------- */
+
+select, input[type="text"], input[type="search"], input[type="number"] {
+  font: inherit;
+  font-size: var(--fs-sm);
+  background: var(--panel2);
+  color: var(--text);
+  border: 1px solid var(--line2);
+  border-radius: var(--radius-sm);
+  padding: 5px 9px;
+}
+select:focus, input:focus { outline: 2px solid var(--accent); outline-offset: 0;
+                            border-color: var(--accent); }
+label.field { display: inline-flex; align-items: center; gap: var(--sp-2);
+              font-size: var(--fs-sm); color: var(--dim); }
+
+/* ---------------- toasts ---------------- */
+
+#toasts {
+  position: fixed;
+  bottom: 18px;
+  right: 18px;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-width: 420px;
+}
+.toast {
+  background: var(--panel2);
+  border: 1px solid var(--line2);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  padding: var(--sp-3) var(--sp-4);
+  font-size: var(--fs-sm);
+  box-shadow: var(--shadow);
+  animation: toast-in .18s ease-out;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.toast.error { border-left-color: var(--red); }
+.toast.success { border-left-color: var(--green); }
+.toast > span { flex: 1; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(6px); }
+                      to { opacity: 1; transform: none; } }
+
+/* ---------------- skeleton loaders ---------------- */
+
+.skeleton {
+  background: linear-gradient(90deg, var(--panel2) 25%, var(--panel3) 50%,
+              var(--panel2) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.2s infinite;
+  border-radius: var(--radius-sm);
+  min-height: 14px;
+}
+@keyframes shimmer { from { background-position: 200% 0; }
+                     to { background-position: -200% 0; } }
+
+/* ---------------- banners ---------------- */
+
+.banner {
+  border: 1px solid var(--line2);
+  border-left: 3px solid var(--accent);
+  background: var(--panel2);
+  border-radius: var(--radius-sm);
+  padding: var(--sp-3) var(--sp-4);
+  font-size: var(--fs-sm);
+  margin-bottom: var(--sp-4);
+}
+.banner.warn  { border-left-color: var(--yellow); }
+.banner.error { border-left-color: var(--red); }
+.banner.good  { border-left-color: var(--green); }
+.banner .title { font-weight: 600; margin-bottom: 2px; }
+.banner .hint { color: var(--dim); font-size: var(--fs-xs); }
+
+/* ---------------- menus (dropdown + help) ---------------- */
+
+.menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 220px;
+  background: var(--panel2);
+  border: 1px solid var(--line2);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  padding: var(--sp-2);
+  z-index: 60;
+}
+.menu button, .menu a {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: var(--fs-sm);
+  background: transparent;
+  border: none;
+  color: var(--text);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  text-decoration: none;
+}
+.menu button:hover, .menu a:hover { background: var(--panel3); }
+.menu .menu-title { font-size: var(--fs-xs); color: var(--dim);
+                    padding: var(--sp-1) var(--sp-3); text-transform: uppercase;
+                    letter-spacing: .05em; }
+.menu hr { border: none; border-top: 1px solid var(--line); margin: var(--sp-1) 0; }
+
+/* ---------------- tooltip (CSS-only, data-tip attribute) ---------------- */
+
+[data-tip] { position: relative; }
+[data-tip]:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  background: var(--panel3);
+  border: 1px solid var(--line2);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  padding: 4px 9px;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  z-index: 80;
+  pointer-events: none;
+}
+
+/* ---------------- empty states ---------------- */
+
+.empty {
+  text-align: center;
+  color: var(--dim);
+  padding: var(--sp-6) var(--sp-4);
+}
+.empty .title { font-size: var(--fs-lg); color: var(--text); margin-bottom: var(--sp-2); }
+
+/* ---------------- utilities ---------------- */
+
+.row { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.spread { display: flex; align-items: center; justify-content: space-between;
+          gap: var(--sp-3); flex-wrap: wrap; }
+.mt-2 { margin-top: var(--sp-2); }
+.mt-4 { margin-top: var(--sp-4); }
+.mb-4 { margin-bottom: var(--sp-4); }
+.nowrap { white-space: nowrap; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+
+/* ---------------- first-run tour (shared/help.js) ---------------- */
+
+.tour-overlay { position: fixed; inset: 0; z-index: 120; }
+.tour-highlight {
+  position: fixed;
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, .55);
+  pointer-events: none;
+  transition: top .18s ease, left .18s ease, width .18s ease, height .18s ease;
+}
+.tour-card {
+  position: fixed;
+  width: min(360px, calc(100vw - 24px));
+  background: var(--panel2);
+  border: 1px solid var(--line2);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: var(--sp-4);
+}
+.tour-step { font-size: var(--fs-xs); color: var(--dim);
+             text-transform: uppercase; letter-spacing: .05em; }
+.tour-title { font-size: var(--fs-lg); font-weight: 600; margin: 2px 0 6px; }
+.tour-text { font-size: var(--fs-sm); color: var(--text); margin-bottom: var(--sp-3); }
+.tour-row { display: flex; align-items: center; gap: var(--sp-2); }
+
+/* ---------------- glossary modal (shared/help.js) ---------------- */
+
+.glossary-back {
+  position: fixed; inset: 0; z-index: 121;
+  background: rgba(0, 0, 0, .55);
+  display: flex; align-items: center; justify-content: center;
+  padding: var(--sp-4);
+}
+.glossary {
+  background: var(--panel);
+  border: 1px solid var(--line2);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  width: min(560px, 100%);
+  max-height: 80vh;
+  overflow: auto;
+  padding: var(--sp-4) var(--sp-5);
+}
+.glossary-head { display: flex; align-items: center;
+                 justify-content: space-between; margin-bottom: var(--sp-2); }
+.glossary dl { margin: 0; }
+.glossary dt { font-weight: 600; margin-top: var(--sp-3); }
+.glossary dt:first-child { margin-top: 0; }
+.glossary dd { margin: 2px 0 0 0; color: var(--dim); font-size: var(--fs-sm); }

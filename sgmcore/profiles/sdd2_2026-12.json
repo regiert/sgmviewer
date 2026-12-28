@@ -1,0 +1,30 @@
+{
+  "detector": "sdd2",
+  "epoch": "2026-12",
+  "gain_ev_per_ch": 10.493872074571039,
+  "offset_ev": -35.65190321731527,
+  "quad_ev_per_ch2": -0.0023826513510416315,
+  "fwhm0_ev": 88.91961929007434,
+  "fwhm_slope": -0.16077739933340945,
+  "threshold_ch": 15,
+  "shelf": 1e-09,
+  "tail_frac": 2.3449632360665094e-09,
+  "tail_slope": -0.06145638571693076,
+  "tail_ch": 2.053587400815535,
+  "noise_decay_ch": 2.139648844019151,
+  "noise_peak_ch": 20.587260979957342,
+  "noise_peak_sigma_ch": 4.9999960277227835,
+  "noise_slow_factor": 5.0,
+  "dead_time_us": 0.0,
+  "peaking_time_us": 2.0,
+  "flat_top_us": 0.5,
+  "pileup_window_us": 0.0,
+  "total_gain": 144.999,
+  "low_shift_ev": -23.016217891146294,
+  "low_width_scale": 1.0243460932407453,
+  "icc_broad_ev": 1e-09,
+  "icc_depth_um": 1e-09,
+  "notes": {
+    "fit": "2026-12-08 prj41B15111 BSC_40_N_1_fe_l3l2_fine stack (dataset 410265); 17 windows 697-744.5 eV; 2E harmonic anchors; calibration+resolution only (stage-1; line-shape params left at 2026-11 values)"
+  }
+}

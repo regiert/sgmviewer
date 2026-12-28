@@ -1,0 +1,28 @@
+{
+  "detector": "sdd1",
+  "epoch": "2026-11",
+  "gain_ev_per_ch": 10.828014744786177,
+  "offset_ev": -54.262687010700624,
+  "quad_ev_per_ch2": -2.903636755833993e-08,
+  "fwhm0_ev": 94.32261757292233,
+  "fwhm_slope": 3.6214845185684696,
+  "threshold_ch": 23,
+  "shelf": 4.145441128872327e-08,
+  "tail_frac": 0.000780831348046633,
+  "tail_slope": -0.19193216141608546,
+  "tail_ch": 3.174447793673159,
+  "noise_decay_ch": 3.09360825973999,
+  "noise_peak_ch": 26.070088982010247,
+  "noise_peak_sigma_ch": 3.874888162053915,
+  "noise_slow_factor": 5.0,
+  "dead_time_us": 0.0,
+  "low_shift_ev": 3.7760509911746656,
+  "low_width_scale": 0.8989692363882079,
+  "notes": {
+    "fit": "2026-11-28 maps at 410, 560, 650, 720, 1050, 1320 eV; harmonic elastic peaks and lines; 2% error floor",
+    "electronics": "read on 2026-11-29 from the pulse processor under software labels (sdd1<->sdd3 swapped to physical names); assumed unchanged since 2026-11-28"
+  },
+  "peaking_time_us": 0.8,
+  "flat_top_us": 0.5,
+  "total_gain": 140.0
+}

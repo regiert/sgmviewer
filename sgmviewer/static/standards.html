@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SGM standards</title>
+<link rel="stylesheet" href="/static/shared/components.css">
+<style>
+  /* page palette aliases -> shared tokens (single source: tokens.css) */
+  body {
+    --fg: var(--text);
+    --acc: var(--accent);
+    --acc2: var(--green);
+    --bad: var(--red);
+  }
+  a { color: var(--acc); text-decoration: none; }
+  .page-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
+               margin-bottom: 12px; }
+  .page-head h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  .chip { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px;
+          padding: 1px 9px; font-size: 12px; color: var(--dim); display: inline-block; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+         gap: 12px; padding: 12px 18px; align-items: start; max-width: none; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line);
+           border-radius: 10px; padding: 12px; min-width: 0; }
+  .wide { grid-column: 1 / -1; }
+  select, input[type=text] { background: var(--panel2); color: var(--fg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; font: inherit; }
+  button { background: var(--panel2); color: var(--fg); border: 1px solid var(--line);
+           border-radius: 6px; padding: 3px 10px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--acc); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  #busy { color: var(--acc2); font-size: 12.5px; }
+  #busy.err { color: var(--bad); }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th { text-align: left; color: var(--dim); font-weight: 500; padding: 4px 8px;
+       border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: 4px 8px; border-bottom: 1px solid rgba(42,52,80,0.5);
+       white-space: nowrap; }
+  td.name { max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
+  .hint { color: var(--dim); font-size: 12.5px; padding: 8px 2px; }
+  h3 { margin: 2px 0 8px; font-size: 14px; font-weight: 600; }
+  .errtxt { color: var(--bad); font-size: 12.5px; white-space: pre-line; margin: 6px 2px; }
+  .ctrl { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center;
+          font-size: 13px; margin: 6px 0; }
+  .ctrl label { color: var(--dim); }
+  .tblwrap { max-height: 62vh; overflow: auto; }
+</style>
+</head>
+<body>
+<header id="app-header"></header>
+
+<main>
+  <div class="page-head wide">
+    <h1 id="title">standards</h1>
+    <span class="chip" id="chipOwnStd"></span>
+    <span class="chip" id="chipOtherStd"></span>
+    <span id="busy"></span>
+  </div>
+
+  <section class="panel">
+    <h3>Standards — this project</h3>
+    <div class="hint" style="padding:2px">
+      Scans with role <b>standard</b>: marked by a user on the Dataset page
+      (Info tab), or inferred from the name — standard compounds, a
+      <code>ref_</code> prefix, BN / PD / carbon-tape references. The
+      <b>why</b> column says which. Marking and unmarking happens on the
+      Dataset page; marked scans appear here.
+    </div>
+    <div class="tblwrap">
+      <table>
+        <thead><tr><th>id</th><th>scan</th><th>kind</th><th>edge</th>
+          <th>why</th><th>acquired</th></tr></thead>
+        <tbody id="stdOwnBody"><tr><td colspan="6" class="hint">loading…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h3>Standards — other projects</h3>
+    <div class="hint" style="padding:2px">
+      Standard-role scans of every other project this instance can see. The
+      project column links to that project's standards page.
+    </div>
+    <div class="ctrl">
+      <label>project</label>
+      <select id="stdOtherFilter"><option value="">all</option></select>
+    </div>
+    <div class="tblwrap">
+      <table>
+        <thead><tr><th>id</th><th>scan</th><th>project</th><th>kind</th>
+          <th>edge</th><th>why</th><th>acquired</th></tr></thead>
+        <tbody id="stdOtherBody"><tr><td colspan="7" class="hint">loading…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+// shared header (breadcrumbs + mode indicator)
+import { initPage } from "/static/shared/app.js";
+const project = decodeURIComponent(location.pathname.split("/")[2] || "");
+initPage({ crumbs: [
+  { label: "Projects", href: "/" },
+  { label: project || "…", href: "/project/" + encodeURIComponent(project) },
+  { label: "Standards" },
+] });
+</script>
+
+<script>
+"use strict";
+// The standards page: the role=standard catalogue, one flat /api/standards
+// list split into this project's scans and every other project's. Role =
+// user override > name inference (sgmcore.standards.guess_role); the
+// catalog carries the basis so the "why" column can say what made a scan a
+// standard. Marking happens on the Dataset page's Info tab; the flux
+// sources of a project live on its normalization page.
+const $ = id => document.getElementById(id);
+const PROJECT = decodeURIComponent(location.pathname.split("/")[2] || "");
+// Spellings of this project's name: the catalogue key verbatim plus its
+// prj-prefix mirror (beamline archives name projects "prj...", user folders
+// do not, and registry entries may have been written under either spelling)
+const PROJ_KEYS = PROJECT
+  ? new Set([PROJECT,
+             PROJECT.startsWith("prj") ? PROJECT.slice(3) : "prj" + PROJECT])
+  : new Set();
+const isOwn = e => PROJ_KEYS.has(e.project);
+const S = { standards: null };
+
+function busy(msg, err) {
+  const b = $("busy");
+  b.textContent = msg || "";
+  b.classList.toggle("err", !!err);
+}
+
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  if (!r.ok) throw new Error((await r.text()).slice(0, 300) || r.statusText);
+  return r.json();
+}
+
+const fmtDate = ts => (ts || "").slice(0, 16).replace("T", " ");
+const esc = s => String(s == null ? "" : s)
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;");
+
+// --------------------------------------------------------------------------- //
+// header chips: one count per list
+// --------------------------------------------------------------------------- //
+
+function renderChips() {
+  const stds = (S.standards || {}).entries || [];
+  const nOwnStd = stds.filter(isOwn).length;
+  $("chipOwnStd").textContent = `standards · this project: ${nOwnStd}`;
+  $("chipOtherStd").textContent = `standards · other projects: ${stds.length - nOwnStd}`;
+}
+
+// --------------------------------------------------------------------------- //
+// standards lists (this project / other projects)
+// --------------------------------------------------------------------------- //
+
+function stdRow(e, withProject) {
+  const projCell = withProject
+    ? `<td><a href="/standards/${encodeURIComponent(e.project)}">${esc(e.project)}</a></td>`
+    : "";
+  return `<tr>
+    <td><a href="/dataset/${e.id}">${e.id}</a></td>
+    <td class="name" title="${esc(e.name)}">${esc(e.name)}</td>
+    ${projCell}
+    <td>${esc(e.kind || "")}</td>
+    <td>${e.edge ? esc(e.edge) : "—"}</td>
+    <td>${esc(e.basis)}</td>
+    <td>${fmtDate(e.ts)}</td>
+  </tr>`;
+}
+
+function renderStdOwn() {
+  const entries = ((S.standards || {}).entries || [])
+    .filter(isOwn);
+  $("stdOwnBody").innerHTML = entries.map(e => stdRow(e, false)).join("")
+    || `<tr><td colspan="6" class="hint">no standards in this project yet — ` +
+       `mark scans on the Dataset page (Info tab)</td></tr>`;
+}
+
+function fillStdOtherFilter() {
+  const sel = $("stdOtherFilter");
+  const prev = sel.value;
+  const projects = [...new Set(((S.standards || {}).entries || [])
+    .filter(e => !isOwn(e)).map(e => e.project))].sort();
+  sel.innerHTML = `<option value="">all</option>` +
+    projects.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+}
+
+function renderStdOther() {
+  const f = $("stdOtherFilter").value;
+  const entries = ((S.standards || {}).entries || [])
+    .filter(e => !isOwn(e) && (!f || e.project === f));
+  $("stdOtherBody").innerHTML = entries.map(e => stdRow(e, true)).join("")
+    || `<tr><td colspan="7" class="hint">no standards in other projects</td></tr>`;
+}
+
+async function loadStandards() {
+  try {
+    S.standards = await api(`/api/standards`);
+    renderChips();
+    renderStdOwn();
+    fillStdOtherFilter();
+    renderStdOther();
+  } catch (e) {
+    const cell = `<tr><td colspan="7" class="errtxt">error: ${esc(e.message)}</td></tr>`;
+    $("stdOwnBody").innerHTML = cell;
+    $("stdOtherBody").innerHTML = cell;
+  }
+}
+
+$("stdOtherFilter").addEventListener("change", renderStdOther);
+
+// --------------------------------------------------------------------------- //
+// boot
+// --------------------------------------------------------------------------- //
+
+async function init() {
+  $("title").textContent = `standards · ${PROJECT}`;
+  document.title = $("title").textContent;
+  busy("loading…");
+  await loadStandards();
+  busy("");
+}
+
+document.addEventListener("DOMContentLoaded", init, { once: true });
+</script>
+</body>
+</html>

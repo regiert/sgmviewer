@@ -1,0 +1,22 @@
+{
+  "detector": "sdd2",
+  "epoch": "2026-10",
+  "gain_ev_per_ch": 9.52613011225213,
+  "offset_ev": -13.01717541384819,
+  "quad_ev_per_ch2": -0.000427149861318318,
+  "fwhm0_ev": 52.496684091173066,
+  "fwhm_slope": 11.75605530008841,
+  "threshold_ch": 25,
+  "shelf": 5.4023649742584985e-12,
+  "tail_frac": 0.0011627437901144512,
+  "tail_slope": -0.06145638571693076,
+  "tail_ch": 2.0988822338998867,
+  "noise_decay_ch": 4.656695116204788,
+  "noise_peak_ch": 26.80962773861156,
+  "noise_peak_sigma_ch": 0.9371857415625183,
+  "noise_slow_factor": 5.0,
+  "dead_time_us": 0.0,
+  "notes": {
+    "fit": "Oct 2026 C+N edge soils, free amplitudes per spectrum, 1% floor"
+  }
+}

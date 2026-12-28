@@ -1,0 +1,18 @@
+{
+  "detector": "sdd1",
+  "epoch": "default",
+  "gain_ev_per_ch": 10.132,
+  "offset_ev": -43.2,
+  "fwhm0_ev": 64.3,
+  "fwhm_slope": 4.4,
+  "threshold_ch": 16,
+  "shelf": 0.02,
+  "tail_frac": 0.0,
+  "tail_ch": 8.0,
+  "noise_decay_ch": 2.0,
+  "dead_time_us": 0.0,
+  "notes": {
+    "calibration": "Al/Si Ka two-point (E=1000-1060 eV, 2nd-order excited); resolution from elastic fit",
+    "caveat": "SDD2 elastic-based calibration differs (10.22,-41): possible non-linearity"
+  }
+}
