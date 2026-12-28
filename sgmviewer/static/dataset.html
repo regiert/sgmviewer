@@ -233,6 +233,15 @@
               title="user offset added to the measured lag (stream samples); double-click to reset">±0.00</span>
         <button id="shiftR" title="nudge the correction right (+0.25 stream samples)">▶</button>
       </span>
+      <span id="slipNudge" class="row" style="gap:3px;align-items:center;margin-left:2px"
+            title="slip (drift) term: the stage can slip during the scan, so the correction ramps linearly across the image height - +slip at the bottom edge, -slip at the top, around the nudged lag at the middle (double-click the value to reset; the measured lag is kept)">
+        <button id="slipL" title="slip the correction: +0.1 stream samples at the bottom edge, -0.1 at the top">◀</button>
+        <span id="slipVal" style="min-width:46px;text-align:center"
+              title="slip/drift term (stream samples, ramp across the image height); double-click to reset">±0.00</span>
+        <button id="slipR" title="slip the correction the other way (∓0.1 stream samples)">▶</button>
+        <button id="slipUse" style="display:none;margin-left:3px"
+                title="">use hint</button>
+      </span>
       <button id="fitBtn" title="reset pan/zoom">fit</button>
       <button id="expMapPng" title="download the map as a PNG image"
               style="margin-left:auto">PNG</button>

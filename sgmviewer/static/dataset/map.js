@@ -742,6 +742,7 @@ async function fetchGrid(url) {
   const xr = r.headers.get("X-Xrf-Roi"), chs = r.headers.get("X-Channels");
   const sh = r.headers.get("X-Shift");
   S.shift = sh ? JSON.parse(sh) : null;
+  syncSlipHint();
   const cm = r.headers.get("X-Composite");
   S.compMeta = cm ? JSON.parse(cm) : null;
   S.meta = {
@@ -828,6 +829,7 @@ async function fetchRgbGrid(url) {
   };
   const sh = r.headers.get("X-Shift");
   S.shift = sh ? JSON.parse(sh) : null;
+  syncSlipHint();
   sizeCanvasToMap();
   renderMap();
   // the shared ?z= view rides the RGB fetch too (RGB has no manual colour
@@ -864,6 +866,61 @@ function setShiftOff(v) {
     (S.shiftOff > 0 ? "+" : S.shiftOff < 0 ? "-" : "±") +
     Math.abs(S.shiftOff).toFixed(2);
   pushUrlState();            // the nudge offset is shareable (?soff=)
+}
+
+// slip (drift) term: the correction ramps linearly across the image
+// height - +slip at the bottom edge, -slip at the top - for scans where
+// the stage slipped during the scan. Same wiring as the nudge, its own
+// URL param (?slp=).
+function slipQ() {
+  return S.slip ? `&slp=${S.slip}` : "";
+}
+function setSlip(v) {
+  S.slip = Math.max(-12, Math.min(12, Math.round((+v || 0) * 100) / 100));
+  const el = $("slipVal");
+  if (el) el.textContent =
+    (S.slip > 0 ? "+" : S.slip < 0 ? "-" : "±") +
+    Math.abs(S.slip).toFixed(2);
+  syncSlipHint();
+  pushUrlState();            // the slip term is shareable (?slp=)
+}
+
+// the measured drift suggestion (slip_hint) rides the last grid fetch's
+// X-Shift header: a single detector sends one report, a composite one per
+// detector. The median of the finite hints is the scan's suggestion. It
+// is a suggestion only - the button applies it on click, nothing else.
+let slipHintVal = null;
+function shiftHints() {
+  const out = [];
+  const walk = (o) => {
+    if (!o || typeof o !== "object") return;
+    if (isFinite(o.slip_hint)) out.push(+o.slip_hint);
+    for (const k in o) {
+      if (o[k] && typeof o[k] === "object") walk(o[k]);
+    }
+  };
+  walk(S.shift);
+  return out.sort((a, b) => a - b);
+}
+function syncSlipHint() {
+  const btn = $("slipUse");
+  if (!btn) return;
+  const hs = shiftHints();
+  slipHintVal = hs.length
+      ? hs[Math.floor(hs.length / 2)] : null;
+  // show when the measurement implies a real ramp the current slip does
+  // not already cover (0.1 = one button step, 0.05 = "already there")
+  if (slipHintVal != null && Math.abs(slipHintVal) >= 0.1 &&
+      Math.abs(slipHintVal - S.slip) >= 0.05) {
+    btn.style.display = "";
+    btn.textContent =
+      "hint " + (slipHintVal > 0 ? "+" : "") + slipHintVal.toFixed(2);
+    btn.title = "the row-wise drift of this scan implies a slip of " +
+      slipHintVal.toFixed(2) + " stream samples (ramp across the image " +
+      "height) - click to apply it to the slider";
+  } else {
+    btn.style.display = "none";
+  }
 }
 
 // Placeholder for scans without a spatial summary (gen1/2 .nxs, GEN12_PLAN
@@ -912,7 +969,7 @@ function refreshMap() {
     // channels)
     const shiftQ = $("shiftChk").checked ? "&shift=1" : "";
     const fracQ = $("fracChk").checked ? "&frac=1" : "";
-    const soffQ = $("shiftChk").checked ? shiftOffQ() : "";
+    const soffQ = $("shiftChk").checked ? shiftOffQ() + slipQ() : "";
     // every detector option lives here: SDDs, MCC frame channels and the
     // SDD composite (with its combination view)
     const det = S.det === "composite"
@@ -929,7 +986,7 @@ function refreshMap() {
       ? `&mode=fit&line=${S.fitLine}${fitLinesParam(S.fitLinesApplied)}` : "";
     const shiftQ = $("shiftChk").checked ? "&shift=1" : "";
     const fracQ = $("fracChk").checked ? "&frac=1" : "";
-    const soffQ = $("shiftChk").checked ? shiftOffQ() : "";
+    const soffQ = $("shiftChk").checked ? shiftOffQ() + slipQ() : "";
     // MCC channels have no line fit: the fit map anchors to a real SDD
     const det = S.det === "composite"
       ? (S.valueMode === "fit" ? "det=composite"
@@ -968,7 +1025,7 @@ function refreshRgbMap(bins) {
   const lines = fit ? fitLinesParam(S.fitLinesApplied) : "";
   const shiftQ = $("shiftChk").checked ? "&shift=1" : "";
   const fracQ = $("fracChk").checked ? "&frac=1" : "";
-  const soffQ = $("shiftChk").checked ? shiftOffQ() : "";
+  const soffQ = $("shiftChk").checked ? shiftOffQ() + slipQ() : "";
   // MCC channels have no spectrum-derived products: anchor to a real SDD.
   // The SDD composite combines each colour channel across all SDDs (view
   // selector in ROI mode; fit mode combines onto one fluorescence scale)

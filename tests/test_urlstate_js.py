@@ -63,8 +63,8 @@ const defUi = {
 };
 const q0 = urlStateParams(defSt, defUi);
 for (const k of ["vm", "rgb", "rgbch", "rgbw", "tone", "cmap", "log", "inv",
-                 "sc", "z", "poly", "soff", "shift", "frac", "ck", "cn",
-                 "cd", "cl"])
+                 "sc", "z", "poly", "soff", "slp", "shift", "frac", "ck",
+                 "cn", "cd", "cl"])
   if (q0[k] !== "") throw new Error(`default state wrote ${k}=${q0[k]}`);
 
 // ---- shift/frac: an uncheck on a visible control rides; a hidden (gated)
@@ -85,6 +85,7 @@ const st = {
   rgb: { r: { line: "V_Ka", roi: [5400, 5500] }, g: { line: "Ca_La", roi: null },
          b: { line: "S_Ka", roi: [2250, 2350] } },
   rgbTone: "eq", mpoly: [[1.5, 2.25], [3, 4], [5.125, 0.5]], shiftOff: -1.25,
+  slip: 0.4,
   cl: { k: 5 }, clSel: [0, 3],
 };
 const ui = {
@@ -105,6 +106,7 @@ eq(q.sc, "0.5,120.25", "sc");
 eq(q.z, "2.5,-0.125,0.5", "z");
 eq(q.poly, "1.5,2.25;3,4;5.125,0.5", "poly");
 eq(q.soff, "-1.25", "soff");
+eq(q.slp, "0.40", "slp");
 eq(q.ck, "5", "ck");
 eq(q.cn, "zscore", "cn");
 eq(q.cd, "12", "cd");
@@ -125,6 +127,7 @@ eq(uv.sc, [0.5, 120.25], "rt sc");
 eq(uv.z, [2.5, -0.125, 0.5], "rt z");
 eq(uv.poly, [[1.5, 2.25], [3, 4], [5.125, 0.5]], "rt poly");
 eq(uv.soff, -1.25, "rt soff");
+eq(uv.slp, 0.4, "rt slp");
 eq(uv.cl, { k: 5, norm: "zscore", d: 12, sel: [0, 3] }, "rt cluster");
 
 // ---- validation: malformed / out-of-range values drop to the default ----
@@ -150,6 +153,10 @@ const p2 = new URLSearchParams({ ck: "4", cl: "9,3,3,-1,2" });
 eq(parseUrlView(p2).cl.sel, [2, 3], "sel filtered/sorted/deduped");
 // the zoom scale accepts the clamp edges
 eq(parseUrlView(new URLSearchParams({ z: "40,1,1" })).z, [40, 1, 1], "z max");
+// the slip term clamps like the nudge offset does
+eq(parseUrlView(new URLSearchParams({ slp: "99" })).slp, 12, "slp clamp hi");
+eq(parseUrlView(new URLSearchParams({ slp: "-50" })).slp, -12, "slp clamp lo");
+eq(parseUrlView(new URLSearchParams({ slp: "abc" })).slp, null, "slp bad");
 // a missing cluster param yields no cluster spec
 eq(parseUrlView(new URLSearchParams()).cl, undefined, "no cl key");
 

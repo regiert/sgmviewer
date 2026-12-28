@@ -62,9 +62,9 @@ async function runCluster(elbow) {
   // the overlay gets the same stream-shift treatment as the intensity map
   // it replaces: the scan-wide lag resamples the per-point label stream
   // (integer nearest-recording - labels are categorical), including the
-  // user's nudge offset
+  // user's nudge offset and slip term
   const shiftQ = $("shiftChk").checked
-    ? "&shift=1" + shiftOffQ() : "";
+    ? "&shift=1" + shiftOffQ() + slipQ() : "";
   const q = `det=${specDet()}&k=${k}` +
             `&norm=${encodeURIComponent($("clNorm").value)}` +
             (stack ? "" : `&d=${d}`) +
@@ -350,12 +350,32 @@ function shiftNudge(d) {
 $("shiftL").addEventListener("click", () => shiftNudge(-0.25));
 $("shiftR").addEventListener("click", () => shiftNudge(0.25));
 $("shiftOffVal").addEventListener("dblclick", () => shiftNudge(-S.shiftOff));
-// the nudge only does something with the shift correction on
+// slip (drift) term: ±0.1 stream samples of linear ramp across the image
+// height (stage slipped during the scan). Same wiring as the nudge.
+function slipNudge(d) {
+  setSlip(S.slip + d);
+  refreshMap();
+  if (S.cl && S.info && S.info.kind !== "stack") runCluster(false);
+}
+$("slipL").addEventListener("click", () => slipNudge(-0.1));
+$("slipR").addEventListener("click", () => slipNudge(0.1));
+$("slipVal").addEventListener("dblclick", () => slipNudge(-S.slip));
+// apply the measured drift suggestion (never auto-applied): the hint
+// button appears only when the last fetch's shift report implies a ramp
+// the current slip does not cover
+$("slipUse").addEventListener("click", () => {
+  if (slipHintVal == null) return;
+  slipNudge(slipHintVal - S.slip);
+});
+// the nudge/slip only do something with the shift correction on
 function syncShiftNudge() {
   const on = $("shiftChk").checked;
   $("shiftL").disabled = !on;
   $("shiftR").disabled = !on;
   $("shiftOffVal").style.opacity = on ? "" : "0.45";
+  $("slipL").disabled = !on;
+  $("slipR").disabled = !on;
+  $("slipVal").style.opacity = on ? "" : "0.45";
 }
 $("shiftChk").addEventListener("change", syncShiftNudge);
 syncShiftNudge();

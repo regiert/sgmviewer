@@ -538,6 +538,102 @@ def test_cluster_shift_offset_follows_the_map(tmp_path, monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
+# the slip (drift) term: a per-sample ramp on top of the measured lag
+# --------------------------------------------------------------------------- #
+
+def test_slip_lag_zero_returns_scalar(tmp_path, monkeypatch):
+    # slip = 0 (and non-finite slip) must leave the scalar path untouched:
+    # byte-identical to today's behaviour
+    info = _stack(tmp_path, monkeypatch, lag=4.0)
+    lag = viewer._slip_lag(info, 4.0, 0.5, 0.0)
+    assert lag == pytest.approx(4.5)
+    assert np.isscalar(lag) or np.ndim(lag) == 0
+    lag = viewer._slip_lag(info, 4.0, 0.5, float("nan"))
+    assert lag == pytest.approx(4.5)
+
+
+def test_slip_lag_ramp_orientation_and_clamp(tmp_path, monkeypatch):
+    # +slip at the bottom edge (y min), -slip at the top edge (y max),
+    # around lag + nudge at the mid-line; the per-sample total is clipped
+    # to the measurement search range
+    info = _stack(tmp_path, monkeypatch, nr=10, nc=12, lag=4.0)
+    x, y = viewer.get_xy(info)
+    w = ss.slip_weights(y)
+    lag = viewer._slip_lag(info, 4.0, 0.5, 1.0)
+    np.testing.assert_allclose(lag, 4.5 + w)
+    i_bot = int(np.argmin(y))
+    i_top = int(np.argmax(y))
+    assert lag[i_bot] == pytest.approx(5.5)     # bottom gets the +
+    assert lag[i_top] == pytest.approx(3.5)     # top gets the -
+    # clamp: the per-sample total never leaves +/-MAX_SHIFT_OFFSET
+    lag = viewer._slip_lag(info, 11.5, 0.0, 1.0)
+    assert lag[i_bot] == viewer.MAX_SHIFT_OFFSET
+    assert lag[i_top] == pytest.approx(10.5)
+    # a y range with no height: slip is a no-op (plain scalar)
+    monkeypatch.setattr(viewer, "get_xy",
+                        lambda info_: (x, np.zeros_like(y)))
+    lag = viewer._slip_lag(info, 4.0, 0.5, 1.0)
+    assert np.ndim(lag) == 0 and lag == pytest.approx(4.5)
+
+
+def test_estimate_report_carries_slip_hint(tmp_path, monkeypatch):
+    # the pooled report carries the drift suggestion (None or ~0 for a
+    # constant-lag synthetic raster); the version bump v6 invalidates the
+    # v5 disk caches once
+    info = _stack(tmp_path, monkeypatch, lag=4.0)
+    rep = viewer.estimate_stream_shift(info, "sdd3")
+    assert rep["version"] == viewer._STREAMSHIFT_VERSION
+    assert "slip_hint" in rep
+    assert rep["slip_hint"] is None or abs(rep["slip_hint"]) < 0.1
+
+
+def test_shift_apply_slip_zero_identical(tmp_path, monkeypatch):
+    info = _stack(tmp_path, monkeypatch, lag=4.0)
+    z = np.arange(10, dtype=float)
+    z0, rep0 = viewer._shift_apply(info, "sdd3", z, fractional=True)
+    zs, reps = viewer._shift_apply(info, "sdd3", z, fractional=True,
+                                   slip=0.0)
+    np.testing.assert_array_equal(zs, z0)
+    assert reps["slip"] == 0.0
+    assert reps["offset"] == rep0["offset"]
+
+
+def test_shift_apply_slip_ramps_and_clamps(tmp_path, monkeypatch):
+    # the measured lag stays; the slip ramps the resample per sample.
+    # The stream spans the whole raster (10 rows x 12 cols), row-major in
+    # acquisition order: row 0 (y = 0) is the bottom (+slip), row 9 the top.
+    info = _stack(tmp_path, monkeypatch, lag=4.0)
+    monkeypatch.setattr(
+        viewer, "estimate_stream_shift",
+        lambda info_, det: {"applied": True, "lag": 4.0,
+                            "serpentine": True, "note": None,
+                            "version": viewer._STREAMSHIFT_VERSION})
+    n = 120
+    z = np.arange(n, dtype=float)
+    x, y = viewer.get_xy(info)
+    w = ss.slip_weights(y)
+    assert len(w) == n
+    # fractional: lag 4 + slip 0.6 ramps 4.6 (bottom) .. 3.4 (top). With
+    # the identity-valued stream the lerp reads src = m + lag[m] itself.
+    zc, rep = viewer._shift_apply(info, "sdd3", z, fractional=True,
+                                  slip=0.6)
+    assert rep["slip"] == pytest.approx(0.6)
+    assert rep["lag"] == pytest.approx(4.0)
+    assert zc[0] == pytest.approx(4.6)               # bottom row: +0.6
+    assert zc[108] == pytest.approx(111.4)           # top row: -0.6
+    # integer: each sample's lag rounds independently (round(4.6) = 5,
+    # round(3.4) = 3)
+    zi, _ = viewer._shift_apply(info, "sdd3", z, fractional=False, slip=0.6)
+    assert zi[0] == 5.0
+    assert zi[108] == 111.0
+    # clamp: an oversized slip leaves the total inside +/-MAX (base
+    # 4 + 11.5 = 15.5 everywhere; every sample clips to exactly 12)
+    zc2, _ = viewer._shift_apply(info, "sdd3", z, offset=11.5, slip=1.0)
+    np.testing.assert_allclose(zc2[:108], np.arange(12, 120))
+    assert np.all(np.isnan(zc2[108:]))               # the +12 tail uncovered
+
+
+# --------------------------------------------------------------------------- #
 # web integration: the soff query parameter
 # --------------------------------------------------------------------------- #
 
@@ -615,3 +711,100 @@ def test_web_cluster_soff_reaches_viewer(monkeypatch):
     assert r.status_code == 200
     assert captured["shift"] is True
     assert captured["shift_offset"] == -0.75
+
+
+def test_slp_sanitiser():
+    from sgmviewer import web
+    assert web._slp(0.4) == 0.4
+    assert web._slp(-2.25) == -2.25
+    assert web._slp(100.0) == viewer.MAX_SHIFT_OFFSET
+    assert web._slp(-100.0) == -viewer.MAX_SHIFT_OFFSET
+    assert web._slp(float("nan")) == 0.0
+    assert web._slp(None) == 0.0
+
+
+def test_web_map_slp_reaches_viewer_and_header(monkeypatch):
+    import json
+    from fastapi.testclient import TestClient
+    from sgmviewer import web
+
+    class _FakeInfo:
+        kind = "map"
+        detectors = ["sdd3"]
+        path = "/fake/scan"
+
+    captured = {}
+
+    def fake_single(info, det, **kw):
+        captured.update(kw)
+        return {"grid": np.zeros((8, 8)),
+                "extent": [0.0, 1.0, 0.0, 1.0],
+                "energy": 500.0, "era": "current",
+                "xrf_roi": [100.0, 110.0], "channels": [10, 11],
+                "n_points": 64,
+                "shift": {"applied": True, "lag": 3.75,
+                          "offset": kw["shift_offset"],
+                          "slip": kw["slip"],
+                          "fractional": kw["fractional"]}}
+
+    monkeypatch.setattr(web, "_info_or_400", lambda scan_id: _FakeInfo())
+    monkeypatch.setattr(web.viewer, "get_single_map", fake_single)
+    client = TestClient(web.app)
+    r = client.get("/api/dataset/1/map?det=sdd3&shift=1&slp=0.4")
+    assert r.status_code == 200
+    assert captured["slip"] == 0.4
+    sh = json.loads(r.headers["X-Shift"])
+    assert sh["slip"] == 0.4 and sh["lag"] == 3.75
+    assert "slip_hint" in sh       # the drift suggestion rides the header
+    # an out-of-range slip is clamped on the way in
+    r = client.get("/api/dataset/1/map?det=sdd3&shift=1&slp=99")
+    assert captured["slip"] == viewer.MAX_SHIFT_OFFSET
+
+
+def test_web_summary_slp_reaches_viewer(monkeypatch):
+    from fastapi.testclient import TestClient
+    from sgmviewer import web
+
+    class _FakeInfo:
+        kind = "stack"
+        detectors = ["sdd3"]
+        path = "/fake/scan"
+
+    captured = {}
+
+    def fake_xas(info, **kw):
+        captured.update(kw)
+        return {"_grids": {"sdd3": (np.zeros((8, 8)),
+                                    [0.0, 1.0, 0.0, 1.0])},
+                "calibration": {}}
+
+    monkeypatch.setattr(web, "_info_or_400", lambda scan_id: _FakeInfo())
+    monkeypatch.setattr(web.viewer, "get_xas", fake_xas)
+    client = TestClient(web.app)
+    r = client.get("/api/dataset/1/summary?det=sdd3&shift=1&slp=0.4")
+    assert r.status_code == 200
+    assert captured["shift_dets"] == ["sdd3"]
+    assert captured["slip"] == 0.4
+
+
+def test_web_cluster_slp_reaches_viewer(monkeypatch):
+    from fastapi.testclient import TestClient
+    from sgmviewer import web
+
+    class _FakeInfo:
+        kind = "stack"
+        detectors = ["sdd3"]
+        path = "/fake/scan"
+
+    captured = {}
+
+    def fake_cluster(info, det, eroi, **kw):
+        captured.update(kw)
+        return {"key": "t", "k": 2, "grid": ""}
+
+    monkeypatch.setattr(web, "_info_or_400", lambda scan_id: _FakeInfo())
+    monkeypatch.setattr(web.viewer, "run_cluster", fake_cluster)
+    client = TestClient(web.app)
+    r = client.get("/api/dataset/1/cluster?det=sdd3&shift=1&slp=0.4")
+    assert r.status_code == 200
+    assert captured["slip"] == 0.4

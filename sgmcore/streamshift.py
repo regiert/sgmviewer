@@ -123,28 +123,70 @@ def row_directions(rows: np.ndarray, cols: np.ndarray,
     return dirs
 
 
-def estimate_lag(per_energy: list[tuple[np.ndarray, np.ndarray]], *,
+def _robust_slope(t: np.ndarray, u: np.ndarray,
+                  max_pairs: int = 400) -> float:
+    """Theil-Sen slope of u over t, with one inlier OLS refinement.
+
+    Theil-Sen (the median of all pairwise slopes) is the robust core: a
+    handful of corrupted row pairs cannot move it. The refinement refits
+    by least squares on the Theil residuals' inliers, which sharpens the
+    slope when most pairs are good. Subsampled to ``max_pairs`` first so
+    long stacks stay cheap (the pairwise-slope matrix is O(n^2))."""
+    n = len(t)
+    if n > max_pairs:
+        idx = np.unique(np.linspace(0, n - 1, max_pairs).round().astype(int))
+        t, u = t[idx], u[idx]
+    i, j = np.triu_indices(len(t), 1)
+    dt = t[j] - t[i]
+    keep = np.abs(dt) > 1e-9
+    if not keep.any():
+        return 0.0
+    slope = float(np.median((u[j][keep] - u[i][keep]) / dt[keep]))
+    b = float(np.median(u - slope * t))
+    resid = np.abs(u - (slope * t + b))
+    mad = float(np.median(resid))
+    if mad > 0.0:
+        inl = resid <= 3.0 * 1.4826 * mad
+        if int(inl.sum()) >= max(8, len(t) // 4):
+            slope = float(np.polyfit(t[inl], u[inl], 1)[0])
+    return slope
+
+
+def estimate_lag(per_energy: list, *,
                  rng: float = DEFAULT_RANGE,
                  step: float = DEFAULT_STEP,
                  min_pairs: int = MIN_ROW_PAIRS,
                  max_edge_frac: float = MAX_EDGE_FRAC) -> dict:
     """Pool per-energy pairwise row shifts into one stream lag.
 
-    ``per_energy`` is a sequence of ``(shifts, dirs)`` pairs - the output
-    of :func:`pairwise_shifts` and :func:`row_directions` for one
-    energy's raster.  Pair j connects recorded rows j and j+1 and uses
-    the direction of the upper row (dirs[j]), because the model is
-    s_j = -2 K * sign_j.
+    ``per_energy`` is a sequence of ``(shifts, dirs)`` pairs (or
+    ``(shifts, dirs, ypair)`` triples) - the output of
+    :func:`pairwise_shifts` and :func:`row_directions` for one energy's
+    raster, optionally with the per-pair y position (the midpoint of the
+    two rows' y coordinates, acquisition-row space). Pair j connects
+    recorded rows j and j+1 and uses the direction of the upper row
+    (dirs[j]), because the model is s_j = -2 K * sign_j.
 
     Energies that are not strictly serpentine, too sparse, or pinned at
     the search-range edge (true lag beyond the measurable range) are
     excluded from the pool and reported.  ``spread`` is the standard
     deviation of the per-energy lags - the check on the one-lag-per-scan
     assumption.
+
+    ``slip_hint`` (when every pooled energy brought y positions) is the
+    drift term the row-wise trend of the pooled shifts implies: the
+    per-row effective lag is modelled K + slip*(1 - 2q), q in [0, 1]
+    being the normalised raster height (0 = bottom), so u = s*sign
+    ramps linearly in q with slope 4*slip.  The slope comes from a
+    robust fit (_robust_slope) pooled over all usable pairs.  It is a
+    suggestion for the user's slip slider, never applied by itself.
     """
     reports = []
     usable: list[np.ndarray] = []
-    for shifts, dirs in per_energy:
+    usable_y: list = []
+    for entry in per_energy:
+        shifts, dirs = entry[0], entry[1]
+        ypair = entry[2] if len(entry) > 2 else None
         shifts = np.asarray(shifts, dtype=np.float64)
         dirs = np.asarray(dirs)
         n_pairs = len(shifts)
@@ -163,10 +205,13 @@ def estimate_lag(per_energy: list[tuple[np.ndarray, np.ndarray]], *,
             u = shifts[m] * dirs[:n_pairs][m]
             rep["lag"] = float(-np.median(u) / 2.0)
             usable.append(u)
+            usable_y.append(np.asarray(ypair, dtype=np.float64)[:n_pairs][m]
+                            if ypair is not None else None)
         reports.append(rep)
 
     res = {"applied": False, "note": None, "lag": None,
            "serpentine": any(r["serpentine"] for r in reports),
+           "slip_hint": None,
            "per_energy": reports}
     if not reports:
         res["note"] = "no energies to measure"
@@ -189,16 +234,30 @@ def estimate_lag(per_energy: list[tuple[np.ndarray, np.ndarray]], *,
                 "spread": (float(np.std(per_lags)) if len(per_lags) >= 2
                            else None),
                 "note": None})
+    # the drift suggestion: only when every pooled energy brought y
+    # positions and the pool has enough pairs spread over a real height
+    if (len(usable_y) == len(usable)
+            and all(yy is not None for yy in usable_y)
+            and len(U) >= min_pairs):
+        T = np.concatenate(usable_y)
+        span = float(T.max() - T.min())
+        if np.isfinite(span) and span > 0.0:
+            t = 2.0 * (T - T.min()) / span        # 0 bottom .. 2 top
+            res["slip_hint"] = float(_robust_slope(t, U) / 2.0)
     return res
 
 
-def resample_stream(z: np.ndarray, lag: float,
+def resample_stream(z: np.ndarray, lag,
                     fractional: bool = False) -> np.ndarray:
     """Correct a per-point value stream for a stream lag.
 
+    ``lag`` is a scalar (one lag for the whole stream) or a per-sample
+    array (one lag per stream position - the slip/drift term, where the
+    effective lag varies across the raster).
+
     The value belonging at stream position m is the overlap-weighted
     average of the recordings whose stage intervals cover p[m]:
-    ``lerp(z, m + lag)`` for a fractional lag, ``z[m + round(lag)]``
+    ``lerp(z, m + lag[m])`` for a fractional lag, ``z[m + round(lag[m])]``
     for an integer one.  Cells whose recordings fall outside the stream
     (the last ~lag cells for lag > 0, the first ~|lag| for lag < 0)
     receive no counts and come back NaN - binning drops NaN values from
@@ -215,13 +274,17 @@ def resample_stream(z: np.ndarray, lag: float,
     out = np.full(n, np.nan)
     if n == 0:
         return out
-    lag = float(lag)
+    try:
+        lag_arr = np.broadcast_to(np.asarray(lag, dtype=np.float64), (n,))
+    except ValueError:
+        raise ValueError(f"lag has shape {np.shape(lag)}, expected a "
+                         f"scalar or one value per stream sample ({n})")
     if not fractional:
-        lag = float(np.round(lag))
-    if lag == 0.0:
+        lag_arr = np.round(lag_arr)
+    if not np.any(lag_arr):
         return z.copy()
     m = np.arange(n, dtype=np.float64)
-    src = m + lag
+    src = m + lag_arr
     vi = np.flatnonzero((src >= 0.0) & (src <= n - 1.0))
     if not len(vi):
         return out
@@ -239,6 +302,26 @@ def resample_stream(z: np.ndarray, lag: float,
         idx = np.round(s).astype(np.int64)
         out[vi] = z[idx]
     return out
+
+
+def slip_weights(y) -> np.ndarray:
+    """Per-point ramp weights for the slip (drift) term.
+
+    +1 at the lowest finite y (the bottom of the raster), -1 at the
+    highest (the top), linear in between; non-finite y gets 0.  A y
+    range with no height (empty, one point, or a constant row) gives all
+    zeros, so a slip request is a no-op where there is nothing to drift
+    over."""
+    y = np.asarray(y, dtype=np.float64)
+    w = np.zeros(y.shape, dtype=np.float64)
+    fy = y[np.isfinite(y)]
+    if fy.size < 2:
+        return w
+    lo, hi = float(fy.min()), float(fy.max())
+    if hi <= lo:
+        return w
+    t = (y - lo) / (hi - lo)          # 0 at the bottom, 1 at the top
+    return np.where(np.isfinite(y), 1.0 - 2.0 * t, 0.0)
 
 
 def rasterize(x: np.ndarray, y: np.ndarray, sig: np.ndarray,

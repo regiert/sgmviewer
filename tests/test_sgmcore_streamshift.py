@@ -290,6 +290,117 @@ def test_resample_lag_beyond_stream():
     assert ss.resample_stream(np.array([]), 2.0).shape == (0,)
 
 
+def test_resample_per_sample_lag():
+    # a per-sample lag array: corr[m] reads the stream at m + lag[m]
+    z = np.arange(10, dtype=float)
+    lag = np.zeros(10)
+    lag[3] = 2.0
+    corr = ss.resample_stream(z, lag)
+    assert corr[3] == 5.0                            # reads z[3+2]
+    np.testing.assert_allclose(np.delete(corr, 3), np.delete(z, 3))
+    # integer mode rounds each sample's lag independently
+    lag2 = np.zeros(10)
+    lag2[0] = 2.4
+    corr2 = ss.resample_stream(z, lag2)
+    assert corr2[0] == 2.0                            # round(2.4) = 2
+    np.testing.assert_allclose(corr2[1:], z[1:])      # the rest is untouched
+    # fractional per-sample: a ramp of lags lerps at each position
+    z3 = np.arange(6, dtype=float)
+    lag3 = np.array([0.0, 0.5, 1.0, 1.5, 2.0, 2.5])
+    corr3 = ss.resample_stream(z3, lag3, fractional=True)
+    np.testing.assert_allclose(corr3[:4], [0.0, 1.5, 3.0, 4.5])
+    assert np.all(np.isnan(corr3[4:]))                # src past the stream
+    # a shape that matches neither a scalar nor the stream is an error
+    with pytest.raises(ValueError):
+        ss.resample_stream(z, np.zeros(3))
+
+
+def test_slip_weights_orientation():
+    # +1 at the lowest finite y (bottom of the raster), -1 at the top,
+    # linear in between, 0 on non-finite y
+    y = np.array([0.0, 1.0, 0.5, 1.0, 0.0, np.nan])
+    w = ss.slip_weights(y)
+    np.testing.assert_allclose(w, [1.0, -1.0, 0.0, -1.0, 1.0, 0.0])
+
+
+def test_slip_weights_degenerate():
+    # no height to drift over: all zeros (a slip request is a no-op)
+    assert not ss.slip_weights(np.array([])).any()
+    assert not ss.slip_weights(np.array([3.0])).any()
+    assert not ss.slip_weights(np.array([2.0, 2.0, np.nan])).any()
+
+
+# ---- the drift suggestion (slip_hint) ---------------------------------------- #
+
+def test_slip_hint_recovers_drift():
+    """A serpentine raster recorded with a per-row lag K + slip*(1 - 2q)
+    (q = normalised height, row 0 = bottom): the pooled lag stays the
+    centre and the robust row-wise fit returns the slip, signed - a
+    positive slip means the bottom edge needs the positive nudge."""
+    nr = nc = 32
+    row, col = _serp(nr, nc)
+    T = _field(nr, nc)
+    V = T[row, col]
+    K0, SLIP = 2.0, 0.4
+    w = 1.0 - 2.0 * row / (nr - 1)          # +1 bottom, -1 top
+    rec = _record(V, K0 + SLIP * w)         # per-stream-index lag
+    img, rows, cols, n_r, n_c = ss.rasterize(col.astype(float),
+                                             row.astype(float), rec)
+    assert (n_r, n_c) == (nr, nc)
+    shifts, _, _ = ss.pairwise_shifts(img)
+    dirs = ss.row_directions(rows, cols, n_r)
+    ypair = np.arange(n_r - 1, dtype=float) + 0.5   # y == row index here
+    rep = ss.estimate_lag([(shifts, dirs, ypair)])
+    assert rep["applied"]
+    assert rep["lag"] == pytest.approx(K0, abs=0.1)
+    assert rep["slip_hint"] == pytest.approx(SLIP, abs=0.1)
+
+
+def test_slip_hint_robust_to_outlier_pairs():
+    """A handful of corrupted row pairs must not move the suggestion."""
+    nr = nc = 32
+    row, col = _serp(nr, nc)
+    T = _field(nr, nc)
+    V = T[row, col]
+    rec = _record(V, 2.0 + 0.4 * (1.0 - 2.0 * row / (nr - 1)))
+    img, rows, cols, n_r, n_c = ss.rasterize(col.astype(float),
+                                             row.astype(float), rec)
+    shifts, _, _ = ss.pairwise_shifts(img)
+    dirs = ss.row_directions(rows, cols, n_r)
+    ypair = np.arange(n_r - 1, dtype=float) + 0.5
+    dirty = shifts.copy()
+    for j in (2, 9, 17):                    # corrupt three pairs
+        dirty[j] += 6.0 if j % 2 == 0 else -6.0
+    rep = ss.estimate_lag([(dirty, dirs, ypair)])
+    assert rep["applied"]
+    assert rep["slip_hint"] == pytest.approx(0.4, abs=0.15)
+
+
+def test_slip_hint_needs_positions_and_height():
+    nr = nc = 32
+    row, col = _serp(nr, nc)
+    T = _field(nr, nc)
+    V = T[row, col]
+    rec = _record(V, 4.0)                   # constant lag: no drift
+    img, rows, cols, n_r, n_c = ss.rasterize(col.astype(float),
+                                             row.astype(float), rec)
+    shifts, _, _ = ss.pairwise_shifts(img)
+    dirs = ss.row_directions(rows, cols, n_r)
+    # the two-element form stays supported: no suggestion
+    rep = ss.estimate_lag([(shifts, dirs)])
+    assert rep["applied"] and rep["slip_hint"] is None
+    # positions but no height: no suggestion
+    ypair = np.zeros(n_r - 1)
+    rep = ss.estimate_lag([(shifts, dirs, ypair)])
+    assert rep["applied"] and rep["slip_hint"] is None
+    # positions and a constant-lag raster: a hint of ~0, never None-typed
+    ypair = np.arange(n_r - 1, dtype=float) + 0.5
+    rep = ss.estimate_lag([(shifts, dirs, ypair)])
+    assert rep["applied"]
+    assert rep["slip_hint"] is not None
+    assert abs(rep["slip_hint"]) < 0.1
+
+
 # ---- building blocks ---------------------------------------------------------- #
 
 def test_pairwise_shifts_known_offset():

@@ -1210,7 +1210,8 @@ def test_gen12_rgb_refusals(g12_map_client):
     nothing to bite on a gen1/2 raster - honest 422 before computing."""
     client, db = g12_map_client
     sid = _sid(db)
-    for q in ("mode=fit", "mroi=0,1,0,1", "shift=1", "frac=1", "soff=2"):
+    for q in ("mode=fit", "mroi=0,1,0,1", "shift=1", "frac=1", "soff=2",
+              "slp=1"):
         r = client.get(f"/api/dataset/{sid}/map/rgb?det=sdd3&{q}")
         assert r.status_code == 422, q
         assert "gen1/2" in r.json()["detail"], q

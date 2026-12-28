@@ -164,6 +164,8 @@ const S = {
   compMeta: null,     // last composite fetch metadata (weights, per-det)
   shiftOff: 0,        // stream-shift nudge (stream samples) added to the
                       // measured lag; the estimate itself never changes
+  slip: 0,            // slip/drift term: ramp across the image height
+                      // (+slip at the bottom edge, -slip at the top)
   xasFit: null,       // last fit-intensity XAS payload (for the y label)
   // three-mode normalization: the selected F(E) source - null (nothing
   // chosen: raw view, no F(E) applied) | "inline:<channel 1-8>" (one MCC

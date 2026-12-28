@@ -449,6 +449,7 @@ async function boot() {
         }
       }
       $("shiftNudge").style.display = "none";
+      if ($("slipNudge")) $("slipNudge").style.display = "none";
       if (d.kind !== "map") $("rgbToggle").style.display = "none";
     }
   } else {

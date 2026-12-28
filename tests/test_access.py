@@ -173,8 +173,8 @@ def test_cli_default_mode_is_user(tmp_path, monkeypatch):
 
 
 def test_cli_staff_mode_explicit_and_env(tmp_path, monkeypatch):
-    # the on-site deployment opts in explicitly (the beamline launcher
-    # passes --mode staff); SGM_INV_MODE selects it too, and the flag wins
+    # the on-site deployment opts in explicitly (web_slurm.sh passes
+    # --mode staff); SGM_INV_MODE selects it too, and the flag wins
     monkeypatch.setenv("SGM_INV_MODE", "staff")
     monkeypatch.delenv("SGM_INV_DATA", raising=False)
     st = _main_state(monkeypatch, ["--db", str(tmp_path / "cat.db")])

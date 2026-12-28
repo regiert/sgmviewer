@@ -1014,9 +1014,9 @@ def remove_product(db_path: str, scan_id: int) -> dict:
 # entry IS the approval - the curve is written once (immutable JSON next to
 # the catalogue DB, under <dir of db>/offline_i0/), listed for every
 # project (the project's own first, marked), and resolved by the unified
-# /flux source ``offline:<id>``. (Not under the data root: the beamline
-# archive is root-owned and not writable by the service - the store is
-# service metadata, so it lives with the DB that references it.)
+# /flux source ``offline:<id>``. (Not under the data root: /beamlinedata/SGM
+# is root-owned and not writable by the service - the store is service
+# metadata, so it lives with the DB that references it.)
 # Partial coverage is allowed: energies outside the source trace's coverage
 # stay gaps in the curve - shown, never silently filled.
 
@@ -1038,8 +1038,8 @@ def offline_dir(db_path: str) -> str:
     """The shared (cross-project) store of approved off-line I0 curves.
 
     Next to the catalogue DB that references them: the curves are service
-    metadata, and the beamline data root is root-owned and not writable
-    by the service.
+    metadata, and the beamline data root (/beamlinedata/SGM) is root-owned
+    and not writable by the service.
     """
     return os.path.join(os.path.dirname(os.path.abspath(db_path)), "offline_i0")
 

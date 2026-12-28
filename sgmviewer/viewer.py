@@ -65,7 +65,10 @@ XEOL_PIXELS = 2048
 MAX_GRID_BINS = 512
 # user nudge range for the stream-shift correction (stream samples): the
 # pairwise estimator's own search range, so a nudge can never push the
-# effective lag outside what the measurement could have found
+# effective lag outside what the measurement could have found. The slip
+# (drift) term shares the bound: the per-sample total (lag + nudge + slip
+# ramp) is clipped to it, so neither term alone nor their sum can push the
+# effective lag past the measurable window
 MAX_SHIFT_OFFSET = 12.0
 
 
@@ -85,7 +88,7 @@ _bin_cache_bytes = 0
 # scans), which blew past the web job's memory limit and got it OOM-killed.
 # Evict oldest entries (insertion order ~ least recently used) once over the
 # budget, so memory stays bounded on any path. The budget must leave room
-# inside the web job's cgroup (the beamline launcher defaults to --mem 6G) for the
+# inside the web job's cgroup (web_slurm.sh defaults to --mem 6G) for the
 # process baseline, fit workers, fit results and JSON payloads: 6 GiB here
 # once let a big map fit OOM-kill the (then 4G) job (2026-12-16); 2 GiB keeps
 # ample headroom.
@@ -3455,7 +3458,8 @@ def get_xas(info: ScanInfo, xrf_roi: tuple[float, float] = DEFAULT_XRF_ROI,
             cluster_mask=None, cluster_key=None,
             shift_dets: list[str] | None = None,
             fractional: bool = False,
-            shift_offset: float = 0.0) -> dict:
+            shift_offset: float = 0.0,
+            slip: float = 0.0) -> dict:
     """Full stack XAS: per-detector XRF-ROI-summed intensity vs excitation
     energy, MCC, and energy-ROI summary point clouds (gridded float32).
 
@@ -3510,7 +3514,8 @@ def get_xas(info: ScanInfo, xrf_roi: tuple[float, float] = DEFAULT_XRF_ROI,
         base_key, bins,
         json.dumps(sorted(shift_dets)) if shift_dets else "",
         "frac" if fractional else "",
-        _clamp_shift_offset(shift_offset) if shift_dets else 0.0)
+        _clamp_shift_offset(shift_offset) if shift_dets else 0.0,
+        _clamp_shift_offset(slip) if shift_dets else 0.0)
     with _lock:
         if cache_key in _xas_cache:
             return _xas_cache[cache_key]
@@ -3551,7 +3556,8 @@ def get_xas(info: ScanInfo, xrf_roi: tuple[float, float] = DEFAULT_XRF_ROI,
         result = _xas_assemble(info, base, x, y, n_pts, cal, per_det_ch,
                                xrf_roi, bins, map_roi, map_poly,
                                cluster_mask, shift_dets, fractional,
-                               _clamp_shift_offset(shift_offset))
+                               _clamp_shift_offset(shift_offset),
+                               _clamp_shift_offset(slip))
         with _lock:
             if len(_xas_cache) > _MAX_XAS:
                 _xas_cache.clear()
@@ -3561,7 +3567,7 @@ def get_xas(info: ScanInfo, xrf_roi: tuple[float, float] = DEFAULT_XRF_ROI,
 
 def _xas_assemble(info, base, x, y, n_pts, cal, per_det_ch, xrf_roi, bins,
                   map_roi, map_poly, cluster_mask, shift_dets=None,
-                  fractional=False, shift_offset=0.0):
+                  fractional=False, shift_offset=0.0, slip=0.0):
     """Result dict (grids included) from a base product and, optionally, the
     stream-shift-corrected summaries of ``shift_dets``."""
     summaries, has_summary = base["summaries"], base["has_summary"]
@@ -3575,6 +3581,7 @@ def _xas_assemble(info, base, x, y, n_pts, cal, per_det_ch, xrf_roi, bins,
     shifted: dict[str, np.ndarray] = {}
     shift_report: dict = {}
     soff = _clamp_shift_offset(shift_offset)
+    slp = _clamp_shift_offset(slip)
     for det in shift_dets or ():
         if not has_summary.get(det):
             continue
@@ -3585,10 +3592,11 @@ def _xas_assemble(info, base, x, y, n_pts, cal, per_det_ch, xrf_roi, bins,
                    "applied": False, "serpentine": False, "note": str(exc),
                    "version": _STREAMSHIFT_VERSION}
         rep = dict(rep, fractional=bool(fractional and rep.get("applied")),
-                   offset=soff)
+                   offset=soff, slip=slp)
         if rep.get("applied") and rep.get("lag") is not None:
             shifted[det] = _streamshift.resample_stream(
-                summaries[det], rep["lag"] + soff, fractional=fractional)
+                summaries[det], _slip_lag(info, rep["lag"], soff, slp),
+                fractional=fractional)
         shift_report[det] = rep
 
     result = {
@@ -3668,9 +3676,9 @@ def _xas_assemble(info, base, x, y, n_pts, cal, per_det_ch, xrf_roi, bins,
 # bound, and a large per-energy lag spread (the one-lag-per-scan check) is
 # reported for diagnosis.
 
-_STREAMSHIFT_VERSION = 5         # v5: one scan-wide lag, value-stream
-                                 # resampling (v4's per-row roll machinery
-                                 # and roll-state caches are gone)
+_STREAMSHIFT_VERSION = 6         # v6: the report carries slip_hint (the
+                                  # row-wise drift trend's suggestion); v5
+                                  # reports are re-measured once
 _STREAMSHIFT_CACHE: dict = {}    # (path, det, fingerprint) -> report
 _STREAMSHIFT_ENERGY_CAP = 24     # energies probed per estimate (evenly
                                  # spread when a stack has more)
@@ -3757,6 +3765,11 @@ def estimate_stream_shift(info, det: str = "sdd3") -> dict:
 
     x, y = get_xy(info)
     per_energy, n_rows, n_cols = [], 0, 0
+    # per-pair y midpoints (row 0 = ymin): the drift term's coordinate,
+    # letting estimate_lag fit the row-wise trend (slip_hint)
+    yf = y[np.isfinite(y)]
+    uy = np.unique(np.round(yf, 6)) if len(yf) else np.array([])
+    ypair = ((uy[:-1] + uy[1:]) / 2.0) if len(uy) > 1 else None
     for _ev, f in probes:
         arr = read_bin(f, XEOL_PIXELS if det.startswith("xeol")
                        else SDD_PIXELS)
@@ -3766,7 +3779,7 @@ def estimate_stream_shift(info, det: str = "sdd3") -> dict:
         img, rows, cols, nr, nc = ss.rasterize(x, y, sig)
         shifts, _grid_s, _sse = ss.pairwise_shifts(img)
         dirs = ss.row_directions(rows, cols, nr)
-        per_energy.append((shifts, dirs))
+        per_energy.append((shifts, dirs, ypair))
         n_rows, n_cols = nr, nc
     rep = ss.estimate_lag(per_energy)
 
@@ -3795,6 +3808,12 @@ def estimate_stream_shift(info, det: str = "sdd3") -> dict:
         "n_applied": pooled if rep.get("applied") else 0,
         "spread": rep.get("spread"),
         "edge_frac": rep.get("edge_frac"),
+        # slip_hint: the drift term the row-wise trend of the pairwise
+        # shifts implies (stream samples of ramp across the image
+        # height) - a suggestion for the user's slip slider, never
+        # applied by itself; None when the raster has no measurable
+        # height or the pairs are too few
+        "slip_hint": rep.get("slip_hint"),
         "energy_lags": rep.get("per_energy", []),
         "cached": False,
         "source": {"fp": [list(s) for s in fp]},
@@ -3830,8 +3849,35 @@ def _clamp_shift_offset(offset) -> float:
     return float(np.clip(off, -MAX_SHIFT_OFFSET, MAX_SHIFT_OFFSET))
 
 
+def _slip_lag(info, lag: float, off: float, slip) -> "float | np.ndarray":
+    """The correction lag for one resample: a scalar, or one value per
+    stream sample when a slip is set.
+
+    ``slip`` is the drift term in stream samples: the effective lag ramps
+    linearly across the raster's height, +slip at the bottom edge (y min)
+    and -slip at the top edge (y max), around ``lag + off`` at the
+    mid-line. It exists because the measured lag is one scan-wide constant
+    while the stage can slip during the scan - one edge of the image
+    aligns and the other does not, and a nudge (a uniform offset) cannot
+    fix both. slip = 0, or a y range with no height (no raster), returns
+    the plain scalar, keeping every existing result byte-identical. The
+    per-sample total is clipped to the measurement search range."""
+    try:
+        s = float(slip or 0.0)
+    except (TypeError, ValueError):
+        s = 0.0
+    base = lag + _clamp_shift_offset(off)
+    if not np.isfinite(s) or s == 0.0:
+        return base
+    _x, y = get_xy(info)
+    w = _streamshift.slip_weights(y)
+    if not w.any():
+        return base
+    return np.clip(base + s * w, -MAX_SHIFT_OFFSET, MAX_SHIFT_OFFSET)
+
+
 def _shift_apply(info, det: str, z: np.ndarray, fractional: bool = False,
-                 offset: float = 0.0):
+                 offset: float = 0.0, slip: float = 0.0):
     """(z_corrected, report): measure (cached) and apply the stream shift to
     a per-point value stream.
 
@@ -3842,14 +3888,19 @@ def _shift_apply(info, det: str, z: np.ndarray, fractional: bool = False,
     streams such as cluster labels always take the integer path).
     ``offset`` is the user's fine-tuning nudge in stream samples, added to
     the measured lag before resampling (the estimate itself never changes).
+    ``slip`` is the drift term: the effective lag ramps linearly across
+    the raster height (+slip at the bottom edge, -slip at the top), for
+    scans where the stage slipped during the scan (see _slip_lag).
     """
     rep = estimate_stream_shift(info, det)
     off = _clamp_shift_offset(offset)
+    slp = _clamp_shift_offset(slip)
     rep = dict(rep, fractional=bool(fractional and rep.get("applied")),
-               offset=off)
+               offset=off, slip=slp)
     if rep.get("applied") and rep.get("lag") is not None:
-        z = _streamshift.resample_stream(z, rep["lag"] + off,
-                                         fractional=fractional)
+        z = _streamshift.resample_stream(
+            z, _slip_lag(info, rep["lag"], off, slp),
+            fractional=fractional)
     return z, rep
 
 
@@ -3858,7 +3909,8 @@ def get_single_map(info: ScanInfo, det: str, ev: float | None = None,
                    map_roi: tuple | None = None, bins: int = 256,
                    bg: int = 6, shift: bool = False,
                    fractional: bool = False,
-                   shift_offset: float = 0.0) -> dict:
+                   shift_offset: float = 0.0,
+                   slip: float = 0.0) -> dict:
     """Gridded XRF-ROI map at one energy (stacks) or the only energy (flat
     survey/map dirs).
 
@@ -3899,7 +3951,7 @@ def get_single_map(info: ScanInfo, det: str, ev: float | None = None,
     z = roi_sum(arr, *ch, bg=bg)
     shift_info = None
     if shift:
-        z, shift_info = _shift_apply(info, det, z, fractional, shift_offset)
+        z, shift_info = _shift_apply(info, det, z, fractional, shift_offset, slip)
     if map_roi and len(x):
         mask = (x >= map_roi[0]) & (x <= map_roi[1]) & (y >= map_roi[2]) & (y <= map_roi[3])
         # keep spatial layout: drop points outside the ROI (make_grid excludes
@@ -4150,7 +4202,8 @@ def get_composite_map(info: ScanInfo, ev: float | None = None,
                       bg: int = 6, shift: bool = False,
                       fractional: bool = False,
                       comp: str = "xrf",
-                      shift_offset: float = 0.0) -> dict:
+                      shift_offset: float = 0.0,
+                      slip: float = 0.0) -> dict:
     """Synthetic map combining every SDD's view of the sample.
 
     Each detector contributes its own ROI-summed raster (own calibration
@@ -4204,7 +4257,7 @@ def get_composite_map(info: ScanInfo, ev: float | None = None,
             # resample the value stream (the estimator reuses the bin just
             # read; positions and hit counts stay put)
             z, shifts[det] = _shift_apply(info, det, z, fractional,
-                                          shift_offset)
+                                          shift_offset, slip)
         # free the raw spectrum promptly: composite only needs the ROI sums
         global _bin_cache_bytes
         with _lock:
@@ -4246,7 +4299,8 @@ def get_composite_summary(info: ScanInfo, view: str = "sum",
                           map_roi: tuple | None = None, bins: int = 256,
                           bg: int = 0, shift: bool = False,
                           fractional: bool = False,
-                          shift_offset: float = 0.0) -> dict:
+                          shift_offset: float = 0.0,
+                          slip: float = 0.0) -> dict:
     """SDD composite ROI map over the excitation-energy window (stacks):
     every SDD's window-integrated raster (get_xas summary, same cache) is
     combined with one of the COMPOSITE_VIEWS. ``shift`` applies the
@@ -4256,7 +4310,8 @@ def get_composite_summary(info: ScanInfo, view: str = "sum",
     res = get_xas(info, xrf_roi=xrf_roi, energy_roi=energy_roi,
                   map_roi=map_roi, bins=bins, bg=bg,
                   shift_dets=sdds if shift else None,
-                  fractional=fractional, shift_offset=shift_offset)
+                  fractional=fractional, shift_offset=shift_offset,
+                  slip=slip)
     grids, extent = [], None
     for d in sdds:
         hit = res.get("_grids", {}).get(d)
@@ -4281,7 +4336,8 @@ def get_composite_view_map(info: ScanInfo, view: str = "sum",
                            bg: int = 6, shift: bool = False,
                            fractional: bool = False,
                            ev: float | None = None,
-                           shift_offset: float = 0.0) -> dict:
+                           shift_offset: float = 0.0,
+                           slip: float = 0.0) -> dict:
     """SDD composite map for flat scans: every detector's ROI raster (its
     own calibrated channels, own stream-shift correction - the
     get_composite_map loop without the fluorescence/scatter unmixing)
@@ -4328,7 +4384,7 @@ def get_composite_view_map(info: ScanInfo, view: str = "sum",
         del arr
         if shift:
             z, shifts[det] = _shift_apply(info, det, z, fractional,
-                                          shift_offset)
+                                          shift_offset, slip)
         if mask is not None:
             z = np.where(mask[:len(z)], z, np.nan)
         grid, ext = make_grid(x, y, z, bins, step=info.step_mm)
@@ -5526,7 +5582,8 @@ def _get_fit_result(info, det, ev, lines=None):
 
 def get_fit_grid(info, det="sdd3", line="O_Ka", ev=None, bins=256,
                  map_roi=None, shift: bool = False, lines=None,
-                 fractional: bool = False, shift_offset: float = 0.0):
+                 fractional: bool = False, shift_offset: float = 0.0,
+                 slip: float = 0.0):
     """Gridded per-pixel line amplitude from the cached NNLS fit. ``line``
     is a design-matrix column name or a group: elastic, background, noise,
     pileup (sums over the matching columns). ``shift`` applies the
@@ -5537,7 +5594,7 @@ def get_fit_grid(info, det="sdd3", line="O_Ka", ev=None, bins=256,
     x, y = get_xy(info)
     shift_info = None
     if shift:
-        z, shift_info = _shift_apply(info, det, z, fractional, shift_offset)
+        z, shift_info = _shift_apply(info, det, z, fractional, shift_offset, slip)
     if map_roi and len(x):
         mask = ((x >= map_roi[0]) & (x <= map_roi[1]) &
                 (y >= map_roi[2]) & (y <= map_roi[3]))
@@ -5553,7 +5610,8 @@ def get_fit_grid(info, det="sdd3", line="O_Ka", ev=None, bins=256,
 def get_composite_fit_map(info, line="O_Ka", ev=None, bins=256,
                           map_roi=None, shift: bool = False, lines=None,
                           fractional: bool = False,
-                          shift_offset: float = 0.0):
+                          shift_offset: float = 0.0,
+                          slip: float = 0.0):
     """Composite fit map: per-detector NNLS amplitudes combined across all
     SDDs.
 
@@ -5594,7 +5652,7 @@ def get_composite_fit_map(info, line="O_Ka", ev=None, bins=256,
     for det, res, z in ready:
         if shift:
             z, shifts[det] = _shift_apply(info, det, z, fractional,
-                                          shift_offset)
+                                          shift_offset, slip)
         if map_roi and len(x):
             mask = ((x >= map_roi[0]) & (x <= map_roi[1]) &
                     (y >= map_roi[2]) & (y <= map_roi[3]))
@@ -5648,7 +5706,8 @@ def _window_avail(info: ScanInfo, energies: list) -> dict:
 def get_fit_window_map(info, det, line="O_Ka", energy_roi=None, bins=256,
                        map_roi=None, shift: bool = False, lines=None,
                        fractional: bool = False,
-                       shift_offset: float = 0.0):
+                       shift_offset: float = 0.0,
+                       slip: float = 0.0):
     """FIT map for stacks: per-pixel line amplitudes summed over every
     excitation energy in the window. Each energy's fit comes from the
     per-(det, ev) cache (memory then disk); every energy whose detector
@@ -5675,7 +5734,7 @@ def get_fit_window_map(info, det, line="O_Ka", energy_roi=None, bins=256,
         z = _fit_component_z(res, line)
         if shift:
             z, shift_info = _shift_apply(info, det, z, fractional,
-                                         shift_offset)
+                                         shift_offset, slip)
         if mask is not None:
             z = np.where(mask[:len(z)], z, np.nan)
         grid, ext = make_grid(x, y, z, bins, step=info.step_mm)
@@ -5698,7 +5757,8 @@ def get_composite_fit_window_map(info, line="O_Ka", energy_roi=None,
                                  bins=256, map_roi=None,
                                  shift: bool = False, lines=None,
                                  fractional: bool = False,
-                                 shift_offset: float = 0.0):
+                                 shift_offset: float = 0.0,
+                                 slip: float = 0.0):
     """Composite FIT map over the excitation window: every SDD's window-summed
     amplitude grid, combined onto one fluorescence scale as
     sum_d A_d / sum_d q_d (_combine_amp_grids), like the single-energy
@@ -5712,7 +5772,7 @@ def get_composite_fit_window_map(info, line="O_Ka", energy_roi=None,
         try:
             out = get_fit_window_map(info, det, line, energy_roi, bins,
                                      map_roi, shift, lines, fractional,
-                                     shift_offset=shift_offset)
+                                     shift_offset=shift_offset, slip=slip)
         except UnsupportedScan as exc:
             skipped[det] = str(exc)
             continue
@@ -5740,7 +5800,8 @@ def get_composite_fit_window_map(info, line="O_Ka", energy_roi=None,
 def get_rgb_map(info, det="sdd3", channels=None, ev=None, bins=256,
                 map_roi=None, shift: bool = False, lines=None, mode="roi",
                 energy_roi=None, view=None, fractional: bool = False,
-                shift_offset: float = 0.0):
+                shift_offset: float = 0.0,
+                slip: float = 0.0):
     """Gridded 3-channel RGB map for element overlay visualization.
 
     ``channels`` is a list of three dicts, each with:
@@ -5889,7 +5950,7 @@ def get_rgb_map(info, det="sdd3", channels=None, ev=None, bins=256,
                 # one scan-wide lag per detector corrects all three channels
                 # identically - they share the geometry
                 z, shifts[d] = _shift_apply(info, d, z, fractional,
-                                            shift_offset)
+                                            shift_offset, slip)
             if mask is not None:
                 z = np.where(mask[:len(z)], z, np.nan)
             grid, ext = make_grid(x, y, z, bins, step=info.step_mm)
@@ -6300,7 +6361,8 @@ def _stack_cluster_features(info, det, energy_roi):
 
 def run_cluster(info, det, energy_roi=None, k=4, norm="shape",
                 map_roi=None, map_poly=None, elbow=0, kmax=CLUSTER_KMAX,
-                ev=None, d=8, shift=False, shift_offset=0.0):
+                ev=None, d=8, shift=False, shift_offset=0.0,
+                slip=0.0):
     """Group pixels with similar emission behaviour of one detector:
 
     - stacks: per-pixel excitation spectra (XRF-ROI intensity vs energy,
@@ -6315,8 +6377,9 @@ def run_cluster(info, det, energy_roi=None, k=4, norm="shape",
     overlays. Labels are categorical, so the resample is integer
     (nearest-recording) only. ``shift_offset`` is the user's fine-tuning
     nudge in stream samples, added to the measured lag - exactly like the
-    intensity map's. The cached labels (and the token) stay raw -
-    the correction is a display-time transform.
+    intensity map's. ``slip`` is the drift term (linear ramp across the
+    raster height), like the intensity map's. The cached labels (and the
+    token) stay raw - the correction is a display-time transform.
 
     Returns the label grid, cache token, centroids and inertia; ``elbow``
     adds the k=1..kmax inertia curve for the elbow pick."""
@@ -6406,13 +6469,15 @@ def run_cluster(info, det, energy_roi=None, k=4, norm="shape",
     if shift:
         try:
             soff = _clamp_shift_offset(shift_offset)
+            slp = _clamp_shift_offset(slip)
             shift_info = dict(estimate_stream_shift(info, det),
-                              fractional=False, offset=soff)
+                              fractional=False, offset=soff, slip=slp)
             if (shift_info.get("applied")
                     and shift_info.get("lag") is not None):
                 lab = _streamshift.resample_stream(
                     np.asarray(rec["labels"], dtype=np.float64),
-                    shift_info["lag"] + soff, fractional=False)
+                    _slip_lag(info, shift_info["lag"], soff, slp),
+                    fractional=False)
                 grid, extent = _label_grid(
                     x, y, np.where(np.isfinite(lab), lab, -1.0), rec["k"],
                     step=getattr(info, "step_mm", None))
