@@ -3451,15 +3451,19 @@ def _shift_summary(shift: dict) -> dict:
     per-energy diagnostics behind it. ``offset`` is the user's nudge in
     stream samples (added to the measured ``lag`` before resampling),
     ``slip`` the user's drift term in mm of stage travel (the full
-    bottom-vs-top nudge difference, ramped across the raster height)
-    and ``slip_hint`` the measured drift suggestion (None when the raster
-    has no measurable height)."""
+    bottom-vs-top nudge difference, ramped across the raster height),
+    ``slip_hint`` the measured drift suggestion (None when the raster has
+    no measurable height), ``lag_applied``/``lag_source`` the lag this
+    view actually resampled with and whether it is one energy's own
+    measurement (``energy``) or the pooled scan-wide estimate (``pooled``)
+    and ``pair_mad`` the pooled pair shifts' median absolute deviation -
+    the measurement's own noise floor in lag units."""
     return {k: shift.get(k) for k in
             ("scan", "det", "version", "applied", "serpentine", "note",
              "lag", "lag_samples", "delta_cols", "delta_mm", "step_x_mm",
              "n_rows", "n_cols", "n_energies", "pooled_energies",
              "n_applied", "spread", "fractional", "energy_lags", "offset",
-             "slip", "slip_hint")}
+             "slip", "slip_hint", "lag_applied", "lag_source", "pair_mad")}
 
 
 def _soff(v: float) -> float:

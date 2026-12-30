@@ -194,6 +194,72 @@ def test_pooled_multi_energy():
     assert len(rep["per_energy"]) == 3
     assert all(e["lag"] == pytest.approx(3.0, abs=0.1)
                for e in rep["per_energy"])
+    # the reliability fields: every energy carries its pair-shift MAD,
+    # the pool carries the pooled one (lag units, >= 0)
+    assert all(e["mad"] is not None and e["mad"] >= 0.0
+               for e in rep["per_energy"])
+    assert rep["pair_mad"] is not None and rep["pair_mad"] >= 0.0
+
+
+# ---- sub-grid refinement and the wide retry pass ----------------------------- #
+
+def _blob_row(nc, rng, centres):
+    """A zero-padded blob field: local structure, no global periodicity
+    (which would alias the SSE landscape)."""
+    a = np.zeros(nc)
+    c = np.arange(nc, dtype=float)
+    for cx in centres:
+        a += rng.uniform(0.5, 1.5) * np.exp(-((c - cx) ** 2) / 18.0)
+    return a
+
+
+def test_pairwise_shifts_subpixel_refinement():
+    """A true pair shift between grid nodes: the parabolic vertex lands
+    strictly closer to the truth than the raw grid argmin, which can be
+    a whole step off."""
+    rng = np.random.default_rng(3)
+    nc = 96
+    a = _blob_row(nc, rng, (20, 45, 70))
+    s_true = 2.0625                    # between the grid nodes 2.0 / 2.125
+    cols = np.arange(nc, dtype=float)
+    # b[c + s_true] = a[c]: the pair's true shift is +s_true
+    b = np.interp(cols - s_true, cols, a)
+    img = np.array([a, b])
+    grid_s, sse = ss.sse_landscape(img)
+    raw = float(grid_s[np.argmin(sse[:, 0])])
+    shifts, _, _ = ss.pairwise_shifts(img)
+    assert abs(raw - s_true) >= ss.DEFAULT_STEP / 2 - 1e-9  # grid quantised
+    assert abs(shifts[0] - s_true) < abs(raw - s_true)      # refined closer
+    assert abs(shifts[0] - s_true) < ss.DEFAULT_STEP
+
+
+def test_pairwise_shifts_refinement_keeps_grid_at_boundary():
+    """A tie at the grid boundary keeps the grid value: the parabolic
+    vertex needs curvature on both sides, and refinement never invents
+    a shift the data cannot support."""
+    img = np.ones((2, 8))              # identical rows: every SSE equal
+    shifts, _, _ = ss.pairwise_shifts(img, retry_range=0.0)
+    assert np.all(shifts == -ss.DEFAULT_RANGE)
+    assert shifts.shape == (1,)
+
+
+def test_pairwise_shifts_retry_wide_range():
+    """A pair shift beyond the default range is re-measured on the wide
+    landscape instead of pinning at the edge; with the retry disabled the
+    pair pins exactly as before.  The half-plane field keeps the SSE
+    landscape monotone in the alignment offset, so the main grid's
+    minimum sits on the edge (pinned) exactly when the shift is beyond
+    it."""
+    nc = 96
+    c = np.arange(nc, dtype=float)
+    a = np.where(c < 48, 1.0, 100.0)     # half-plane edge at col 48
+    s_true = 20.0                        # beyond DEFAULT_RANGE (12), inside
+    b = np.interp(c - s_true, c, a)      # RETRY_RANGE (48)
+    img = np.array([a, b])
+    shifts, _, _ = ss.pairwise_shifts(img)
+    assert shifts[0] == pytest.approx(s_true, abs=0.2)
+    shifts0, _, _ = ss.pairwise_shifts(img, retry_range=0.0)
+    assert shifts0[0] == pytest.approx(ss.DEFAULT_RANGE, abs=1e-9)  # pinned
 
 
 # ---- estimation gates ------------------------------------------------------- #
@@ -218,10 +284,10 @@ def test_gate_too_sparse():
 
 
 def test_gate_range_saturation():
-    """Pairwise shifts pinned at the search-range edge mean the true lag
-    is beyond measurement - recorded, not applied."""
+    """Pairwise shifts pinned even at the WIDE retry range mean the true
+    lag is beyond measurement - recorded, not applied."""
     n_pairs = 20
-    shifts = np.full(n_pairs, ss.DEFAULT_RANGE)
+    shifts = np.full(n_pairs, ss.RETRY_RANGE)
     dirs = _alt_dirs(n_pairs)
     rep = ss.estimate_lag([(shifts, dirs)])
     assert not rep["applied"]

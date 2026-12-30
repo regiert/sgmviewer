@@ -87,11 +87,13 @@ def _lagged_field(nr, nc, order, lag, field="stripe"):
 
 
 def _stack(tmp_path, monkeypatch, nr=10, nc=12, energies=(500.0, 500.5),
-           det="sdd3", serpentine=True, lag=0.0, field="stripe"):
+           det="sdd3", serpentine=True, lag=0.0, field="stripe",
+           lag_by_ev=None):
     """A fake stack directory: one ``<E>_ee eV`` subdir per energy, each
     with a bin file per detector whose per-point counts are the lagged
     field. Geometry comes from a monkeypatched get_xy (the fake bins
-    have no h5)."""
+    have no h5). ``lag_by_ev`` (a {ev: lag} dict) gives each energy its
+    own recording lag - the per-energy-lag-correction case."""
     dets = [det] if isinstance(det, str) else list(det)
     x, y = _serpentine_xy(nr, nc, serpentine)
     monkeypatch.setattr(viewer, "get_xy", lambda info: (x, y))
@@ -101,7 +103,6 @@ def _stack(tmp_path, monkeypatch, nr=10, nc=12, energies=(500.0, 500.5),
                           "epoch": "test", "gain": 10.0, "offset": 0.0,
                           "position": "test"} for d in dets})
     order = _row_order(nr, nc, serpentine)
-    vals = np.rint(_lagged_field(nr, nc, order, lag, field)).astype(np.uint32)
     # non-uniform pixel columns: consumers that subtract a flat background
     # from side channels (the RGB path, bg=6) would cancel an all-columns
     # equal raster to exactly zero; channels 10-11 (the fake profile's ROI
@@ -109,8 +110,11 @@ def _stack(tmp_path, monkeypatch, nr=10, nc=12, energies=(500.0, 500.5),
     # survives any background convention
     pat = np.ones(viewer.SDD_PIXELS)
     pat[10:12] = 2.0
-    arr = np.rint(vals[:, None] * pat[None, :]).astype(np.uint32)
     for ev in energies:
+        lag_ev = lag if lag_by_ev is None else lag_by_ev.get(ev, lag)
+        vals = np.rint(_lagged_field(nr, nc, order, lag_ev,
+                                     field)).astype(np.uint32)
+        arr = np.rint(vals[:, None] * pat[None, :]).astype(np.uint32)
         d = tmp_path / f"{int(ev)}_{int(round((ev % 1) * 100)):02d}eV"
         d.mkdir()
         for det_name in dets:
@@ -230,14 +234,16 @@ def test_estimate_non_serpentine_not_applied(tmp_path, monkeypatch):
 
 
 def test_estimate_range_saturation_not_applied(tmp_path, monkeypatch):
-    # a zigzag of 2K = 16 cols exceeds the +-12 search range: the pairs
-    # pin at the range edge and the estimate is refused instead of applied
-    # as a clipped lower bound (the v3 under-correction that left banding)
-    info = _stack(tmp_path, monkeypatch, nr=10, nc=34, lag=8.0, field="step")
+    # a zigzag of 2K = 52 cols exceeds even the wide retry range (+-48):
+    # the pairs pin at the wide edge and the estimate is refused instead of
+    # applied as a clipped lower bound (the v3 under-correction that left
+    # banding).  A zigzag of 2K = 16 (lag 8) now measures via the retry
+    # pass instead of pinning at the +-12 default edge.
+    info = _stack(tmp_path, monkeypatch, nr=10, nc=60, lag=26.0, field="step")
     est = viewer.estimate_stream_shift(info, det="sdd3")
     assert not est["applied"] and est["serpentine"]
     assert "range" in (est["note"] or "")
-    # every probed energy pinned at the range edge (the refusal criterion)
+    # every probed energy pinned at the wide range edge (the refusal criterion)
     assert all(r["edge_frac"] == pytest.approx(1.0)
                for r in est["energy_lags"])
 
@@ -377,6 +383,74 @@ def test_single_map_shift(tmp_path, monkeypatch):
     assert raw.get("shift") is None
     cols_raw = _stripe_content_grid(raw["grid"])
     assert set(cols_raw[1:-2].tolist()) == {STRIPE_COL - 4, STRIPE_COL + 4}
+
+
+def test_energy_lags_carry_ev_and_mad(tmp_path, monkeypatch):
+    # each probed energy's report entry carries the excitation energy that
+    # produced it (a single-energy product applies its own lag) and the
+    # pair-shift MAD (the measurement's noise floor); the pool carries its
+    # own pair_mad
+    info = _stack(tmp_path, monkeypatch, lag=4.0)
+    est = viewer.estimate_stream_shift(info, det="sdd3")
+    assert [e["ev"] for e in est["energy_lags"]] == [500.0, 500.5]
+    assert all(e["lag"] == pytest.approx(4.0) for e in est["energy_lags"])
+    assert all(e["mad"] is not None and e["mad"] >= 0.0
+               for e in est["energy_lags"])
+    assert est["pair_mad"] is not None and est["pair_mad"] >= 0.0
+
+
+def test_per_energy_lag_selection_and_fallback(tmp_path, monkeypatch):
+    # a probed energy gets its own measured lag; unprobed energies, a
+    # flat scan (ev None), a non-numeric ev and a refused estimate all
+    # fall back to the pooled lag
+    info = _stack(tmp_path, monkeypatch,
+                  lag_by_ev={500.0: 4.0, 500.5: -1.0})
+    rep = viewer.estimate_stream_shift(info, det="sdd3")
+    assert rep["applied"]
+    lag, source = viewer._per_energy_lag(rep, 500.0)
+    assert source == "energy" and lag == pytest.approx(4.0)
+    lag, source = viewer._per_energy_lag(rep, 500.5)
+    assert source == "energy" and lag == pytest.approx(-1.0)
+    # the pool is the median across energies: (4 + -1) / 2 = 1.5
+    assert rep["lag"] == pytest.approx(1.5)
+    for ev in (None, 999.0, "abc"):
+        lag, source = viewer._per_energy_lag(rep, ev)
+        assert source == "pooled" and lag == pytest.approx(1.5)
+    # a refused estimate has no per-energy lag to pick
+    bad = dict(rep, applied=False, lag=None)
+    lag, source = viewer._per_energy_lag(bad, 500.0)
+    assert source == "pooled" and lag is None
+
+
+def test_single_map_uses_own_energy_lag(tmp_path, monkeypatch):
+    # the two energies record with different lags (+4 / -1): a
+    # single-energy map corrects with the lag measured for that very
+    # energy (lag_source "energy"), and the stripe lands back on its
+    # column at each energy
+    info = _stack(tmp_path, monkeypatch,
+                  lag_by_ev={500.0: 4.0, 500.5: -1.0})
+    for ev, lag in ((500.0, 4.0), (500.5, -1.0)):
+        out = viewer.get_single_map(info, "sdd3", ev=ev,
+                                    xrf_roi=(100.0, 110.0), bg=0,
+                                    shift=True)
+        assert np.all(_stripe_content_grid(out["grid"]) == STRIPE_COL)
+        rep = out["shift"]
+        assert rep["lag_source"] == "energy"
+        assert rep["lag_applied"] == pytest.approx(lag)
+        # the pooled lag stays in the report (it is the scan-wide estimate)
+        assert rep["lag"] == pytest.approx(1.5)
+
+
+def test_summary_shift_stays_pooled(tmp_path, monkeypatch):
+    # the energy-integrated summary stream already integrates over the
+    # energies, so it keeps the pooled scan-wide lag (lag_source pooled)
+    info = _stack(tmp_path, monkeypatch,
+                  lag_by_ev={500.0: 4.0, 500.5: -1.0})
+    out = viewer.get_xas(info, xrf_roi=(100.0, 110.0), bins=64,
+                         shift_dets=["sdd3"])
+    rep = out["shift"]["sdd3"]
+    assert rep["lag_source"] == "pooled"
+    assert rep["lag_applied"] == pytest.approx(rep["lag"])
 
 
 def test_rgb_map_shift_shares_lag_across_channels(tmp_path, monkeypatch):
@@ -771,6 +845,8 @@ def test_web_map_slp_reaches_viewer_and_header(monkeypatch):
                 "xrf_roi": [100.0, 110.0], "channels": [10, 11],
                 "n_points": 64,
                 "shift": {"applied": True, "lag": 3.75,
+                          "lag_applied": 2.5, "lag_source": "energy",
+                          "pair_mad": 0.2,
                           "offset": kw["shift_offset"],
                           "slip": kw["slip"],
                           "fractional": kw["fractional"]}}
@@ -784,6 +860,10 @@ def test_web_map_slp_reaches_viewer_and_header(monkeypatch):
     sh = json.loads(r.headers["X-Shift"])
     assert sh["slip"] == 0.4 and sh["lag"] == 3.75
     assert "slip_hint" in sh       # the drift suggestion rides the header
+    # the applied lag and its source ride the header too (a single-energy
+    # view corrects with the energy's own measured lag)
+    assert sh["lag_applied"] == 2.5 and sh["lag_source"] == "energy"
+    assert sh["pair_mad"] == 0.2
     # an out-of-range slip is clamped on the way in (mm bound)
     r = client.get("/api/dataset/1/map?det=sdd3&shift=1&slp=99")
     assert captured["slip"] == viewer.MAX_SLIP_MM

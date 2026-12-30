@@ -628,14 +628,21 @@ function drawOverlay() {
       ` · ch ${m.channels[0]}–${m.channels[1]}`;
   }
   if (S.shift && !isComp) {
-    // one scan-wide stream lag per detector: the readout is the lag in
-    // samples (and mm via the fast-scan step), the energies it was pooled
-    // over, and the per-energy spread (the one-lag-per-scan check)
+    // the applied lag: a single-energy product corrects with that
+    // energy's own measured lag (lag_source "energy"), everything else
+    // with the pooled scan-wide one; the readout is the lag in samples
+    // (and mm via the fast-scan step), the energies it was pooled over,
+    // and the per-energy spread (the one-lag-per-scan check)
+    const lagV = S.shift.lag_applied != null ? S.shift.lag_applied
+      : S.shift.lag;
+    const stepMm = S.shift.step_x_mm || 0;
     roiLine += S.shift.applied
-      ? `\nshift ${(S.shift.lag >= 0 ? "+" : "") + S.shift.lag.toFixed(2)} samples` +
-        (S.shift.delta_mm != null
-          ? ` (${(S.shift.delta_mm >= 0 ? "+" : "") + (S.shift.delta_mm * 1000).toFixed(1)} µm)`
+      ? `\nshift ${lagV >= 0 ? "+" : ""}${lagV.toFixed(2)} samples` +
+        (stepMm > 0
+          ? ` (${lagV * stepMm >= 0 ? "+" : ""}` +
+            `${(lagV * stepMm * 1000).toFixed(1)} µm)`
           : "") +
+        (S.shift.lag_source === "energy" ? " · ev lag" : "") +
         (S.shift.fractional ? " · frac" : "") +
         (S.shift.offset
           ? ` · offset ${(S.shift.offset >= 0 ? "+" : "") + S.shift.offset.toFixed(2)}`
@@ -660,11 +667,12 @@ function drawOverlay() {
   }
   if (isComp && S.shift) {
     // S.shift is {det: summary} for composite fetches; every detector
-    // carries its own scan-wide lag
+    // carries its own applied lag (energy-specific where probed)
     const parts = [];
     for (const [d, rr] of Object.entries(S.shift)) {
       if (rr && rr.applied) {
-        parts.push(`${d} ${(rr.lag >= 0 ? "+" : "") + rr.lag.toFixed(2)}` +
+        const lv = rr.lag_applied != null ? rr.lag_applied : rr.lag;
+        parts.push(`${d} ${lv >= 0 ? "+" : ""}${lv.toFixed(2)}` +
           (rr.offset ? ` (off ${(rr.offset >= 0 ? "+" : "") + rr.offset.toFixed(2)})` : ""));
       }
     }

@@ -3611,8 +3611,13 @@ def _xas_assemble(info, base, x, y, n_pts, cal, per_det_ch, xrf_roi, bins,
     # stream-shift-corrected summaries: one scan-wide lag per detector
     # resamples the energy-integrated point stream before binning. The
     # resampling is linear, so this equals correcting every energy's raster
-    # and then integrating; positions, masks and hit counts stay put, and
-    # uncovered head/tail cells come back empty (NaN out of make_grid).
+    # and then integrating - but only while every energy shares the lag:
+    # the per-energy lags (report energy_lags) cannot be applied here, the
+    # stream is already the integral over them, so the pooled lag (the
+    # median across energies) is the best single-lag choice and the
+    # spread tells how much variation it averages over. Positions, masks
+    # and hit counts stay put, and uncovered head/tail cells come back
+    # empty (NaN out of make_grid).
     shifted: dict[str, np.ndarray] = {}
     shift_report: dict = {}
     soff = _clamp_shift_offset(shift_offset)
@@ -3627,7 +3632,10 @@ def _xas_assemble(info, base, x, y, n_pts, cal, per_det_ch, xrf_roi, bins,
                    "applied": False, "serpentine": False, "note": str(exc),
                    "version": _STREAMSHIFT_VERSION}
         rep = dict(rep, fractional=bool(fractional and rep.get("applied")),
-                   offset=soff, slip=slp)
+                   offset=soff, slip=slp,
+                   # the energy-integrated stream always takes the pooled
+                   # scan-wide lag (see the comment above)
+                   lag_applied=rep.get("lag"), lag_source="pooled")
         if rep.get("applied") and rep.get("lag") is not None:
             shifted[det] = _streamshift.resample_stream(
                 summaries[det],
@@ -3713,9 +3721,13 @@ def _xas_assemble(info, base, x, y, n_pts, cal, per_det_ch, xrf_roi, bins,
 # bound, and a large per-energy lag spread (the one-lag-per-scan check) is
 # reported for diagnosis.
 
-_STREAMSHIFT_VERSION = 6         # v6: the report carries slip_hint (the
-                                  # row-wise drift trend's suggestion); v5
-                                  # reports are re-measured once
+_STREAMSHIFT_VERSION = 7         # v7: sub-pixel-refined pair shifts (the
+                                  # grid minimum refined to its parabolic
+                                  # vertex), a wide retry pass for pairs
+                                  # pinned at the search edge, and the
+                                  # reliability fields (per-energy ev/mad,
+                                  # pooled pair_mad); v6 reports are
+                                  # re-measured once
 _STREAMSHIFT_CACHE: dict = {}    # (path, det, fingerprint) -> report
 _STREAMSHIFT_ENERGY_CAP = 24     # energies probed per estimate (evenly
                                  # spread when a stack has more)
@@ -3801,7 +3813,7 @@ def estimate_stream_shift(info, det: str = "sdd3") -> dict:
             pass
 
     x, y = get_xy(info)
-    per_energy, n_rows, n_cols = [], 0, 0
+    per_energy, evs, n_rows, n_cols = [], [], 0, 0
     # per-pair y midpoints (row 0 = ymin): the drift term's coordinate,
     # letting estimate_lag fit the row-wise trend (slip_hint)
     yf = y[np.isfinite(y)]
@@ -3817,6 +3829,7 @@ def estimate_stream_shift(info, det: str = "sdd3") -> dict:
         shifts, _grid_s, _sse = ss.pairwise_shifts(img)
         dirs = ss.row_directions(rows, cols, nr)
         per_energy.append((shifts, dirs, ypair))
+        evs.append(_ev)          # stays aligned with the report entries
         n_rows, n_cols = nr, nc
     rep = ss.estimate_lag(per_energy)
 
@@ -3845,13 +3858,20 @@ def estimate_stream_shift(info, det: str = "sdd3") -> dict:
         "n_applied": pooled if rep.get("applied") else 0,
         "spread": rep.get("spread"),
         "edge_frac": rep.get("edge_frac"),
+        # pair_mad: the pooled pair shifts' median absolute deviation in
+        # lag units - the measurement's own noise floor
+        "pair_mad": rep.get("pair_mad"),
         # slip_hint: the drift term the row-wise trend of the pairwise
         # shifts implies (stream samples of ramp across the image
         # height) - a suggestion for the user's slip slider, never
         # applied by itself; None when the raster has no measurable
         # height or the pairs are too few
         "slip_hint": rep.get("slip_hint"),
-        "energy_lags": rep.get("per_energy", []),
+        # energy_lags: the per-probe measurements, each carrying the
+        # excitation energy that produced it - a single-energy product
+        # applies its own energy's measured lag instead of the pooled one
+        "energy_lags": [dict(e, ev=ev)
+                        for e, ev in zip(rep.get("per_energy", []), evs)],
         "cached": False,
         "source": {"fp": [list(s) for s in fp]},
     }
@@ -3937,8 +3957,41 @@ def _slip_lag(info, lag: float, off: float, slip, step_mm: float = 0.0):
     return np.clip(base + 0.5 * s * w, -MAX_SHIFT_OFFSET, MAX_SHIFT_OFFSET)
 
 
+def _per_energy_lag(rep: dict, ev):
+    """(lag, source) for one energy's stream.
+
+    A single-energy product (a stack map at ``ev``, a fit grid at
+    ``ev``) corrects that energy's own recording stream, so it applies
+    the lag measured for that very energy when the report probed it -
+    the pooled lag is a median across energies and carries their
+    energy-to-energy variation (the ``spread``) into this stream.
+    Energies the estimator refused (not serpentine, beyond range, lag
+    None), energies the probe cap skipped, flat scans (``ev`` None)
+    and refused estimates fall back to the pooled lag.  ``source``
+    says which one was used - the report records it."""
+    lag = rep.get("lag")
+    if ev is None or not rep.get("applied") or lag is None:
+        return lag, "pooled"
+    try:
+        evf = float(ev)
+    except (TypeError, ValueError):
+        return lag, "pooled"
+    for e in rep.get("energy_lags") or ():
+        e_ev = e.get("ev")
+        if e_ev is None:
+            continue
+        try:
+            if abs(float(e_ev) - evf) > 1e-6:
+                continue
+        except (TypeError, ValueError):
+            continue
+        if e.get("lag") is not None:
+            return float(e["lag"]), "energy"
+    return lag, "pooled"
+
+
 def _shift_apply(info, det: str, z: np.ndarray, fractional: bool = False,
-                 offset: float = 0.0, slip: float = 0.0):
+                 offset: float = 0.0, slip: float = 0.0, ev=None):
     """(z_corrected, report): measure (cached) and apply the stream shift to
     a per-point value stream.
 
@@ -3953,15 +4006,20 @@ def _shift_apply(info, det: str, z: np.ndarray, fractional: bool = False,
     difference in the nudge, converted through the scan's x step and ramped
     linearly across the raster height (+ at the bottom edge, - at the top),
     for scans where the stage slipped during the scan (see _slip_lag).
-    """
+    ``ev`` selects the excitation energy whose own measured lag corrects
+    the stream (stacks); None - or an energy the report did not probe -
+    keeps the pooled scan-wide lag (see _per_energy_lag). The report
+    records the applied lag and its source (``lag_applied``/
+    ``lag_source``); ``lag`` itself stays the pooled estimate."""
     rep = estimate_stream_shift(info, det)
     off = _clamp_shift_offset(offset)
     slp = _clamp_slip(slip)
+    lag, source = _per_energy_lag(rep, ev)
     rep = dict(rep, fractional=bool(fractional and rep.get("applied")),
-               offset=off, slip=slp)
-    if rep.get("applied") and rep.get("lag") is not None:
+               offset=off, slip=slp, lag_applied=lag, lag_source=source)
+    if rep.get("applied") and lag is not None:
         z = _streamshift.resample_stream(
-            z, _slip_lag(info, rep["lag"], off, slp, rep.get("step_x_mm")),
+            z, _slip_lag(info, lag, off, slp, rep.get("step_x_mm")),
             fractional=fractional)
     return z, rep
 
@@ -4018,7 +4076,11 @@ def get_single_map(info: ScanInfo, det: str, ev: float | None = None,
     z = roi_sum(arr, *ch, bg=bg, baseline_n=baseline_n)
     shift_info = None
     if shift:
-        z, shift_info = _shift_apply(info, det, z, fractional, shift_offset, slip)
+        # a stack's single-energy map corrects with that energy's own
+        # measured lag when the report probed it (ev=None: flat scan,
+        # pooled == per-energy)
+        z, shift_info = _shift_apply(info, det, z, fractional, shift_offset,
+                                     slip, ev=ev)
     if map_roi and len(x):
         mask = (x >= map_roi[0]) & (x <= map_roi[1]) & (y >= map_roi[2]) & (y <= map_roi[3])
         # keep spatial layout: drop points outside the ROI (make_grid excludes
@@ -4324,9 +4386,10 @@ def get_composite_map(info: ScanInfo, ev: float | None = None,
         z = roi_sum(arr, *ch, bg=bg, baseline_n=baseline_n)
         if shift:
             # resample the value stream (the estimator reuses the bin just
-            # read; positions and hit counts stay put)
+            # read; positions and hit counts stay put); a stack's composite
+            # map at ev corrects with that energy's own measured lag
             z, shifts[det] = _shift_apply(info, det, z, fractional,
-                                          shift_offset, slip)
+                                          shift_offset, slip, ev=ev)
         # free the raw spectrum promptly: composite only needs the ROI sums
         global _bin_cache_bytes
         with _lock:
@@ -4458,7 +4521,7 @@ def get_composite_view_map(info: ScanInfo, view: str = "sum",
         del arr
         if shift:
             z, shifts[det] = _shift_apply(info, det, z, fractional,
-                                          shift_offset, slip)
+                                          shift_offset, slip, ev=ev)
         if mask is not None:
             z = np.where(mask[:len(z)], z, np.nan)
         grid, ext = make_grid(x, y, z, bins, step=info.step_mm)
@@ -5668,7 +5731,11 @@ def get_fit_grid(info, det="sdd3", line="O_Ka", ev=None, bins=256,
     x, y = get_xy(info)
     shift_info = None
     if shift:
-        z, shift_info = _shift_apply(info, det, z, fractional, shift_offset, slip)
+        # the fit result carries the resolved excitation energy: the
+        # amplitude stream is that energy's, so it corrects with that
+        # energy's own measured lag (stacks)
+        z, shift_info = _shift_apply(info, det, z, fractional, shift_offset,
+                                     slip, ev=res.get("ev"))
     if map_roi and len(x):
         mask = ((x >= map_roi[0]) & (x <= map_roi[1]) &
                 (y >= map_roi[2]) & (y <= map_roi[3]))
@@ -5726,7 +5793,8 @@ def get_composite_fit_map(info, line="O_Ka", ev=None, bins=256,
     for det, res, z in ready:
         if shift:
             z, shifts[det] = _shift_apply(info, det, z, fractional,
-                                          shift_offset, slip)
+                                          shift_offset, slip,
+                                          ev=res.get("ev"))
         if map_roi and len(x):
             mask = ((x >= map_roi[0]) & (x <= map_roi[1]) &
                     (y >= map_roi[2]) & (y <= map_roi[3]))
@@ -5807,8 +5875,10 @@ def get_fit_window_map(info, det, line="O_Ka", energy_roi=None, bins=256,
         res, _ = _get_fit_result(info, det, ev, lines)
         z = _fit_component_z(res, line)
         if shift:
+            # each energy's amplitude stream is that energy's recording:
+            # it corrects with its own measured lag (stacks)
             z, shift_info = _shift_apply(info, det, z, fractional,
-                                         shift_offset, slip)
+                                         shift_offset, slip, ev=ev)
         if mask is not None:
             z = np.where(mask[:len(z)], z, np.nan)
         grid, ext = make_grid(x, y, z, bins, step=info.step_mm)
@@ -6549,14 +6619,19 @@ def run_cluster(info, det, energy_roi=None, k=4, norm="shape",
     if shift:
         try:
             soff = _clamp_shift_offset(shift_offset)
-            slp = _clamp_shift_offset(slip)
-            shift_info = dict(estimate_stream_shift(info, det),
-                              fractional=False, offset=soff, slip=slp)
-            if (shift_info.get("applied")
-                    and shift_info.get("lag") is not None):
+            slp = _clamp_slip(slip)
+            rep = estimate_stream_shift(info, det)
+            # a map's label stream is the single-energy recording: it
+            # corrects with that energy's own measured lag; a stack's
+            # labels come from the energy-integrated spectrum, so
+            # ev_used is None there and the pooled lag applies
+            lag, source = _per_energy_lag(rep, ev_used)
+            shift_info = dict(rep, fractional=False, offset=soff, slip=slp,
+                              lag_applied=lag, lag_source=source)
+            if shift_info.get("applied") and lag is not None:
                 lab = _streamshift.resample_stream(
                     np.asarray(rec["labels"], dtype=np.float64),
-                    _slip_lag(info, shift_info["lag"], soff, slp),
+                    _slip_lag(info, lag, soff, slp, rep.get("step_x_mm")),
                     fractional=False)
                 grid, extent = _label_grid(
                     x, y, np.where(np.isfinite(lab), lab, -1.0), rec["k"],

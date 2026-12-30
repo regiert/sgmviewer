@@ -98,8 +98,14 @@ async function runCluster(elbow) {
       info += ` · PCA keeps ${(tot * 100).toFixed(1)}% var`;
     }
     if (r.shift) {
+      // the applied lag: a map's label stream corrects with the excitation
+      // energy's own measured lag (lag_source "energy"), a stack's with the
+      // pooled scan-wide one
+      const lagV = r.shift.lag_applied != null ? r.shift.lag_applied
+        : r.shift.lag;
       info += r.shift.applied
-        ? ` · shift ${(r.shift.lag >= 0 ? "+" : "") + r.shift.lag.toFixed(2)} samples` +
+        ? ` · shift ${(lagV >= 0 ? "+" : "") + lagV.toFixed(2)} samples` +
+          (r.shift.lag_source === "energy" ? " · ev lag" : "") +
           (r.shift.offset
             ? ` · offset ${(r.shift.offset >= 0 ? "+" : "") + r.shift.offset.toFixed(2)}`
             : "")

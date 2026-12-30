@@ -41,7 +41,12 @@ direction of row j (+1 = left-to-right).  Pooling
 
 over row pairs - and, for stacks, over energies - yields one lag per
 scan.  Pairwise shifts come from a sub-pixel SSE landscape over trial
-shifts (see ``sse_landscape``/``pairwise_shifts``).
+shifts (see ``sse_landscape``/``pairwise_shifts``): the grid minimum is
+refined to its parabolic vertex (sub-grid accuracy), and pairs pinned
+at the grid's range edge are re-measured on a wider landscape before
+they count as beyond-measurable-range.  Each energy's report carries
+``mad`` - the median absolute deviation of its pair shifts - the
+measurement's own noise floor, the reliability check on the lag.
 """
 
 from __future__ import annotations
@@ -51,6 +56,9 @@ import numpy as np
 DEFAULT_RANGE = 12.0   # pairwise shift search range (cols); measured
                        # stacks peak at ~7.5 (= 2K) / ~4.3
 DEFAULT_STEP = 0.125   # sub-pixel resolution of the trial-shift grid
+RETRY_RANGE = 48.0     # wider second pass for pairs pinned at the
+                       # DEFAULT_RANGE edge (|K| up to 24 samples);
+                       # only pairs still pinned here are beyond range
 MIN_ROW_PAIRS = 8      # below this a raster is too sparse to measure
 MIN_SERP_FRAC = 0.9    # share of rows with a determinable direction
 MAX_EDGE_FRAC = 0.5    # share of pairs pinned at the range edge above
@@ -85,20 +93,70 @@ def sse_landscape(img: np.ndarray,
     return grid_s, sse
 
 
+def _subpixel_refine(grid_s: np.ndarray, sse: np.ndarray,
+                     idx: np.ndarray) -> np.ndarray:
+    """Parabolic vertex of each pair's SSE minimum, clamped to one step.
+
+    The trial grid quantises every shift to ``step``; near its minimum
+    the SSE landscape is smooth, so the parabola through the three
+    samples around ``idx`` locates the true minimum between grid nodes
+    (the vertex offset, in steps, is (y[-1] - y[+1]) / 2 * curvature).
+    Flat or non-finite curvature - or a minimum on a grid boundary -
+    keeps the grid value: refinement never invents a shift the data
+    cannot support.
+    """
+    n = len(grid_s)
+    out = grid_s[idx].astype(np.float64, copy=True)
+    if n < 3 or len(idx) == 0:
+        return out
+    step = float(grid_s[1] - grid_s[0])
+    if not (step > 0.0) or not np.isfinite(step):
+        return out
+    ar = np.arange(len(idx))
+    y0 = sse[idx, ar]
+    ym = sse[np.maximum(idx - 1, 0), ar]
+    yp = sse[np.minimum(idx + 1, n - 1), ar]
+    denom = ym - 2.0 * y0 + yp
+    good = (idx > 0) & (idx < n - 1) & np.isfinite(denom) & (denom > 1e-12)
+    if good.any():
+        off = np.clip(0.5 * (ym[good] - yp[good]) / denom[good],
+                      -1.0, 1.0)
+        out[good] += off * step
+    return out
+
+
 def pairwise_shifts(img: np.ndarray,
                     rng: float = DEFAULT_RANGE,
-                    step: float = DEFAULT_STEP) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+                    step: float = DEFAULT_STEP,
+                    retry_range: float = RETRY_RANGE) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(shifts, grid_s, sse): the sub-pixel x-shift aligning each row to
     the next (s_r > 0 means row r+1 sits +s_r columns right of row r).
 
-    Ties resolve to the first shift.  The landscape is returned too so
-    callers can add their own diagnostics.
+    Ties resolve to the first shift.  Two accuracy passes run on top of
+    the trial grid: pairs whose minimum sits on the grid's range edge
+    (the true shift may be beyond it) are re-measured on a wider
+    landscape (``retry_range``), and every pair's grid minimum is then
+    refined to its parabolic vertex (``_subpixel_refine``).  Only pairs
+    still pinned at the wide edge are beyond measurable range - the
+    caller's saturation gate sees those.  The main landscape is returned
+    too so callers can add their own diagnostics.
     """
     img = np.asarray(img, dtype=np.float64)
     grid_s, sse = sse_landscape(img, rng, step)
     if not sse.shape[1]:
         return np.zeros(max(img.shape[0] - 1, 0)), grid_s, sse
-    return grid_s[np.argmin(sse, axis=0)], grid_s, sse
+    idx = np.argmin(sse, axis=0)
+    shifts = _subpixel_refine(grid_s, sse, idx)
+    pinned = (idx == 0) | (idx == len(grid_s) - 1)
+    if (retry_range and retry_range > rng and pinned.any()):
+        # pairs index rows (pair p aligns rows p/p+1), so the wide pass
+        # runs on the full image and keeps the pinned columns
+        cols = np.flatnonzero(pinned)
+        grid_w, sse_w = sse_landscape(img, retry_range, step)
+        sse_w = sse_w[:, cols]
+        idx_w = np.argmin(sse_w, axis=0)
+        shifts[cols] = _subpixel_refine(grid_w, sse_w, idx_w)
+    return shifts, grid_s, sse
 
 
 def row_directions(rows: np.ndarray, cols: np.ndarray,
@@ -155,6 +213,7 @@ def _robust_slope(t: np.ndarray, u: np.ndarray,
 def estimate_lag(per_energy: list, *,
                  rng: float = DEFAULT_RANGE,
                  step: float = DEFAULT_STEP,
+                 max_range: float = RETRY_RANGE,
                  min_pairs: int = MIN_ROW_PAIRS,
                  max_edge_frac: float = MAX_EDGE_FRAC) -> dict:
     """Pool per-energy pairwise row shifts into one stream lag.
@@ -168,10 +227,13 @@ def estimate_lag(per_energy: list, *,
     (dirs[j]), because the model is s_j = -2 K * sign_j.
 
     Energies that are not strictly serpentine, too sparse, or pinned at
-    the search-range edge (true lag beyond the measurable range) are
-    excluded from the pool and reported.  ``spread`` is the standard
-    deviation of the per-energy lags - the check on the one-lag-per-scan
-    assumption.
+    the measurement-range edge (true lag beyond even the wide retry
+    landscape, ``max_range``) are excluded from the pool and reported.
+    ``spread`` is the standard deviation of the per-energy lags - the
+    check on the one-lag-per-scan assumption.  Each energy's report
+    carries ``mad`` (and the pool ``pair_mad``): the median absolute
+    deviation of the pair shifts in lag units - the measurement's own
+    noise floor, against which a lag's significance is read.
 
     ``slip_hint`` (when every pooled energy brought y positions) is the
     drift term the row-wise trend of the pooled shifts implies: the
@@ -194,16 +256,19 @@ def estimate_lag(per_energy: list, *,
         dk = dirs[drows]
         serp = bool(drows.mean() >= MIN_SERP_FRAC and len(dk) >= min_pairs
                     and np.all(dk[1:] != dk[:-1]))
-        edge_frac = (float(np.mean(np.abs(shifts) >= rng - step))
+        # pinned = at the edge of the WIDE retry landscape: pairwise_shifts
+        # measures up to max_range before a pair counts as beyond range
+        edge_frac = (float(np.mean(np.abs(shifts) >= max_range - step))
                      if n_pairs else 0.0)
         rep = {"n_pairs": int(n_pairs), "serpentine": serp,
-               "edge_frac": edge_frac, "lag": None}
+               "edge_frac": edge_frac, "lag": None, "mad": None}
         m = np.zeros(n_pairs, dtype=bool)
         mm = min(n_pairs, len(dirs))
         m[:mm] = dirs[:mm] != 0
         if serp and edge_frac <= max_edge_frac and m.sum():
             u = shifts[m] * dirs[:n_pairs][m]
             rep["lag"] = float(-np.median(u) / 2.0)
+            rep["mad"] = float(np.median(np.abs(u - np.median(u))) / 2.0)
             usable.append(u)
             usable_y.append(np.asarray(ypair, dtype=np.float64)[:n_pairs][m]
                             if ypair is not None else None)
@@ -233,6 +298,8 @@ def estimate_lag(per_energy: list, *,
                 "edge_frac": float(np.mean([r["edge_frac"] for r in reports])),
                 "spread": (float(np.std(per_lags)) if len(per_lags) >= 2
                            else None),
+                "pair_mad": float(
+                    np.median(np.abs(U - np.median(U))) / 2.0),
                 "note": None})
     # the drift suggestion: only when every pooled energy brought y
     # positions and the pool has enough pairs spread over a real height
