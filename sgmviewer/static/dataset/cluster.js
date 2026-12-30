@@ -380,14 +380,6 @@ $("slipUse").addEventListener("click", () => {
   if (slipHintVal == null) return;
   slipNudge(slipHintVal - S.slip);
 });
-// electronic baseline: how many of the lowest detector channels define
-// the per-spectrum baseline offset (0 = off). Independent of the
-// stream-shift checkbox; the ROI-summed views fetch it (?bl=). Cluster
-// labels and line fits are unaffected (the endpoints serve them raw).
-$("blTxt").addEventListener("change", () => {
-  setBaseline($("blTxt").value);
-  refreshMap();
-});
 // the nudge/slip only do something with the shift correction on
 function syncShiftNudge() {
   const on = $("shiftChk").checked;

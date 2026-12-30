@@ -897,19 +897,6 @@ function setSlip(v) {
   pushUrlState();            // the slip term is shareable (?slp=)
 }
 
-// electronic baseline: the mean of the lowest N detector channels is each
-// spectrum's baseline, subtracted from every higher channel (N = 0: off).
-// Its own URL param (?bl=); independent of the stream-shift checkbox.
-function baselineQ() {
-  return S.baseline ? `&bl=${S.baseline}` : "";
-}
-function setBaseline(v) {
-  S.baseline = Math.max(0, Math.min(64, Math.round(+v || 0)));
-  const el = $("blTxt");
-  if (el && document.activeElement !== el) el.value = S.baseline || "";
-  pushUrlState();            // the baseline depth is shareable (?bl=)
-}
-
 // the measured drift suggestion (slip_hint) rides the last grid fetch's
 // X-Shift header: a single detector sends one report, a composite one per
 // detector. The hint is stream samples of half-amplitude ramp; the slider
@@ -1007,7 +994,7 @@ function refreshMap() {
     // SDD composite (with its combination view)
     const det = S.det === "composite"
       ? `det=composite&comp=${S.comp}` : `det=${S.det}`;
-    url = `/api/dataset/${SCAN_ID}/summary?${det}&bins=${bins}${xroi}${eroi}${shiftQ}${fracQ}${soffQ}${baselineQ()}`;
+    url = `/api/dataset/${SCAN_ID}/summary?${det}&bins=${bins}${xroi}${eroi}${shiftQ}${fracQ}${soffQ}`;
   } else {
     // energy mode: flat scans read their single excitation energy; stacks
     // cover the Σ window (fit maps sum the per-energy amplitudes)
@@ -1026,10 +1013,7 @@ function refreshMap() {
                                : `det=composite&comp=${S.comp}`)
       : (stack && S.valueMode === "fit" && isMccDet(S.det)
          ? `det=${specDet()}` : `det=${S.det}`);
-    // the baseline is an ROI-sum view option: fit mode serves raw counts
-    // (the endpoint 422s bl + mode=fit), so it is not sent there
-    const blQ = S.valueMode === "fit" ? "" : baselineQ();
-    url = `/api/dataset/${SCAN_ID}/map?${det}${ev}${eroi}${xroi}&bins=${bins}${shiftQ}${fracQ}${soffQ}${blQ}${fit}`;
+    url = `/api/dataset/${SCAN_ID}/map?${det}${ev}${eroi}${xroi}&bins=${bins}${shiftQ}${fracQ}${soffQ}${fit}`;
   }
   const my = ++mapFetchSeq;
   busy("loading map…");
@@ -1069,7 +1053,6 @@ function refreshRgbMap(bins) {
   if (S.det === "composite") det = "composite";
   let url = `/api/dataset/${SCAN_ID}/map/rgb?det=${det}${ev}${eroi}&bins=${bins}` +
     `&mode=${fit ? "fit" : "roi"}${lines}${shiftQ}${fracQ}${soffQ}` +
-    (fit ? "" : baselineQ()) +
     (det === "composite" ? `&comp=${S.comp}` : "") +
     `&r=${encodeURIComponent(S.rgb.r.line)}&g=${encodeURIComponent(S.rgb.g.line)}` +
     `&b=${encodeURIComponent(S.rgb.b.line)}`;

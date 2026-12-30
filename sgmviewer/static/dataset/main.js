@@ -450,13 +450,6 @@ async function boot() {
       }
       $("shiftNudge").style.display = "none";
       if ($("slipNudge")) $("slipNudge").style.display = "none";
-      if ($("blLbl")) {
-        $("blLbl").style.display = "none";
-        // a URL-restored depth would still ride the fetches into a 422:
-        // the control is not offered here, so the state goes with it
-        S.baseline = 0;
-        if ($("blTxt")) $("blTxt").value = "0";
-      }
       // every correction control is gone: the shift group box itself goes,
       // not an empty frame
       if ($("shiftGrp")) $("shiftGrp").style.display = "none";
@@ -479,11 +472,6 @@ async function boot() {
       }
     }
     $("shiftNudge").style.display = "none";
-    if ($("blLbl")) {
-      $("blLbl").style.display = "none";
-      S.baseline = 0;
-      if ($("blTxt")) $("blTxt").value = "0";
-    }
     // no stream machinery on a synthesized group: the shift group box
     // goes with its controls (not an empty frame)
     if ($("shiftGrp")) $("shiftGrp").style.display = "none";

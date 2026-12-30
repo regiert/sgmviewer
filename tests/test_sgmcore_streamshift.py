@@ -396,52 +396,6 @@ def test_slip_weights_degenerate():
     assert not ss.slip_weights(np.array([2.0, 2.0, np.nan])).any()
 
 
-# ---- the electronic baseline correction -------------------------------------- #
-
-def test_baseline_correct_subtracts_head_mean():
-    # the mean of the lowest n channels of each spectrum is its baseline;
-    # every channel above the head loses it, the head stays put
-    arr = np.array([[10, 5, 5, 7, 3],
-                    [20, 4, 4, 12, 9]], dtype=np.uint32)
-    out = ss.baseline_correct(arr, 2)
-    # head means: 7.5 and 12.0
-    np.testing.assert_allclose(
-        out, [[10, 5, -2.5, -0.5, -4.5],
-              [20, 4, -8.0, 0.0, -3.0]])
-    assert out.dtype == np.float64
-    # the caller's array is never touched (the raw bins are cached)
-    np.testing.assert_array_equal(arr, [[10, 5, 5, 7, 3],
-                                        [20, 4, 4, 12, 9]])
-
-
-def test_baseline_correct_noop_and_edges():
-    arr = np.array([[3, 1, 2]], dtype=np.uint32)
-    # n <= 0: disabled - the array comes back unchanged (as float64)
-    for n in (0, -5):
-        out = ss.baseline_correct(arr, n)
-        np.testing.assert_array_equal(out, arr.astype(np.float64))
-    # n at or past the channel count: nothing left to correct
-    for n in (3, 4):
-        out = ss.baseline_correct(arr, n)
-        np.testing.assert_array_equal(out, arr.astype(np.float64))
-    # n = 1 on a 3-channel array: channel 0 is the baseline, the rest move
-    out = ss.baseline_correct(arr, 1)
-    np.testing.assert_allclose(out, [[3, -2, -1]])
-    # a non-2-D array is a programming error, not a silent pass
-    with pytest.raises(ValueError):
-        ss.baseline_correct(np.array([1, 2, 3]), 1)
-
-
-def test_baseline_correct_dead_head_is_a_noop_correction():
-    # the SDD convention: channels below the discriminator threshold read
-    # zero, so the baseline is honestly 0 and the correction changes
-    # nothing (a no-op in value, not a silent perturbation)
-    arr = np.zeros((4, 32), dtype=np.uint32)
-    arr[:, 20:] = np.arange(1, 5)[:, None] * 10
-    out = ss.baseline_correct(arr, 16)
-    np.testing.assert_allclose(out, arr.astype(np.float64))
-
-
 # ---- the drift suggestion (slip_hint) ---------------------------------------- #
 
 def test_slip_hint_recovers_drift():
