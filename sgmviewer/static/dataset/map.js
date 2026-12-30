@@ -367,9 +367,12 @@ function rebuildGridRaster() {
   const g = gridRaster.cv.getContext("2d");
   const img = g.createImageData(gw, gh);
   const d = img.data;
-  if (S.cl && !S.rgbMode && S.cl.gw === gw && S.cl.gh === gh) {
-    // cluster view: categorical colours replace the intensity raster;
-    // an isolated cluster dims everything else like a region does
+  if (S.cl && S.cl.gw === gw && S.cl.gh === gh) {
+    // cluster view: categorical colours replace whatever raster the map
+    // holds - the intensity map or the RGB composite (running the cluster
+    // in RGB view switches to it; clearing the cluster returns to the
+    // composite); an isolated cluster dims everything else like a region
+    // does
     const cl = S.cl, n = gw * gh;
     for (let i = 0; i < n; i++) {
       const o = i * 4;
