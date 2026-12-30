@@ -234,14 +234,19 @@
         <button id="shiftR" title="nudge the correction right (+0.25 stream samples)">▶</button>
       </span>
       <span id="slipNudge" class="row" style="gap:3px;align-items:center;margin-left:2px"
-            title="slip (drift) term: the stage can slip during the scan, so the correction ramps linearly across the image height - +slip at the bottom edge, -slip at the top, around the nudged lag at the middle (double-click the value to reset; the measured lag is kept)">
-        <button id="slipL" title="slip the correction: +0.1 stream samples at the bottom edge, -0.1 at the top">◀</button>
-        <span id="slipVal" style="min-width:46px;text-align:center"
-              title="slip/drift term (stream samples, ramp across the image height); double-click to reset">±0.00</span>
-        <button id="slipR" title="slip the correction the other way (∓0.1 stream samples)">▶</button>
+            title="slip (drift) term: the stage can slip during the scan, so the correction ramps the nudge across the image height - +slp/2 at the bottom edge, -slp/2 at the top, around the nudged lag at the middle. slp is the full bottom-vs-top difference in mm of stage travel (double-click the value to reset; the measured lag is kept)">
+        <button id="slipL" title="slip the correction: +0.01 mm at the bottom edge, -0.01 at the top">◀</button>
+        <span id="slipVal" style="min-width:52px;text-align:center"
+              title="slip/drift term (mm of stage travel: the full bottom-vs-top nudge difference, ramped across the image height); double-click to reset">±0.000</span>
+        <button id="slipR" title="slip the correction the other way (∓0.01 mm)">▶</button>
         <button id="slipUse" style="display:none;margin-left:3px"
                 title="">use hint</button>
       </span>
+      <label id="blLbl" style="margin-left:6px"
+             title="electronic baseline: the mean of the lowest N detector channels is each spectrum's baseline, subtracted from every higher channel (N channels; 0 = off). Applies to the ROI-summed views; line fits keep raw counts.">
+        baseline
+        <input type="number" id="blTxt" min="0" max="64" step="1" value="0"
+               style="width:48px"> ch</label>
       <button id="fitBtn" title="reset pan/zoom">fit</button>
       <button id="expMapPng" title="download the map as a PNG image"
               style="margin-left:auto">PNG</button>

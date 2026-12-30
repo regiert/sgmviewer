@@ -34,8 +34,12 @@
 //   z     - map pan/zoom "scale,ox,oy" (the identity view is not written)
 //   poly  - lasso region "x0,y0;x1,y1;..." in map units
 //   soff  - stream-shift nudge offset (samples; 0 is not written)
-//   slp   - stream-shift slip/drift term (samples of ramp across the
-//           image height; 0 is not written)
+//   slp   - stream-shift slip/drift term (mm of stage travel: the full
+//           bottom-vs-top nudge difference across the image height;
+//           0 is not written)
+//   bl    - electronic baseline: number of lowest detector channels
+//           averaged into the per-spectrum baseline offset (0 is not
+//           written)
 //   shift - stream-shift correction off ("0" when unchecked; the default
 //           checked state is not written - the gating block force-unchecks
 //           it on scans that cannot serve it)
@@ -191,7 +195,8 @@ function urlStateParams(st, ui) {
       ? st.mpoly.map(p => +p[0].toFixed(3) + "," + +p[1].toFixed(3)).join(";")
       : "";
   q.soff = st.shiftOff ? (+st.shiftOff).toFixed(2) : "";
-  q.slp = st.slip ? (+st.slip).toFixed(2) : "";
+  q.slp = st.slip ? (+st.slip).toFixed(3) : "";
+  q.bl = st.baseline ? String(Math.round(+st.baseline)) : "";
   // shift/frac: checked is the default; only an explicit uncheck on a scan
   // whose controls are visible rides the URL (null = hidden/gated: off is
   // the default there, nothing to share)
@@ -243,7 +248,10 @@ function parseUrlView(p) {
       ? Math.max(-12, Math.min(12, Math.round(soff * 100) / 100)) : null;
   const slp = parseFloat(p.get("slp"));
   out.slp = isFinite(slp)
-      ? Math.max(-12, Math.min(12, Math.round(slp * 100) / 100)) : null;
+      ? Math.max(-5, Math.min(5, Math.round(slp * 1000) / 1000)) : null;
+  const bl = parseInt(p.get("bl"), 10);
+  out.bl = isFinite(bl)
+      ? Math.max(0, Math.min(64, bl)) : null;
   // shift/frac: only an explicit "0" rides (checked is the default); null
   // means "leave the control alone"
   out.shift = p.get("shift") === "0" ? false : null;
@@ -415,6 +423,7 @@ function applyUrlState(d) {
   }
   if (uv.soff != null) setShiftOff(uv.soff);
   if (uv.slp != null) setSlip(uv.slp);
+  if (uv.bl != null) setBaseline(uv.bl);
   // shift/frac overrides: uncheck before the boot's fetches read them (the
   // gating block below re-forces them off on scans that cannot serve them;
   // syncShiftNudge keeps the nudge buttons honest about the state)

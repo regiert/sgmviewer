@@ -553,26 +553,34 @@ def test_slip_lag_zero_returns_scalar(tmp_path, monkeypatch):
 
 
 def test_slip_lag_ramp_orientation_and_clamp(tmp_path, monkeypatch):
-    # +slip at the bottom edge (y min), -slip at the top edge (y max),
-    # around lag + nudge at the mid-line; the per-sample total is clipped
-    # to the measurement search range
+    # slip is the full bottom-vs-top nudge difference in mm of stage
+    # travel: converted through the scan's x step (STEP = 0.01 mm here)
+    # and split around lag + nudge at the mid-line - +slp/2 samples at
+    # the bottom edge (y min), -slp/2 at the top edge (y max); the
+    # per-sample total is clipped to the measurement search range
     info = _stack(tmp_path, monkeypatch, nr=10, nc=12, lag=4.0)
     x, y = viewer.get_xy(info)
     w = ss.slip_weights(y)
-    lag = viewer._slip_lag(info, 4.0, 0.5, 1.0)
-    np.testing.assert_allclose(lag, 4.5 + w)
+    # 0.01 mm = 1 sample of full difference: +0.5 bottom, -0.5 top
+    lag = viewer._slip_lag(info, 4.0, 0.5, 0.01, step_mm=STEP)
+    np.testing.assert_allclose(lag, 4.5 + 0.5 * w)
     i_bot = int(np.argmin(y))
     i_top = int(np.argmax(y))
-    assert lag[i_bot] == pytest.approx(5.5)     # bottom gets the +
-    assert lag[i_top] == pytest.approx(3.5)     # top gets the -
+    assert lag[i_bot] == pytest.approx(5.0)      # bottom gets the +
+    assert lag[i_top] == pytest.approx(4.0)      # top gets the -
+    # the full bottom-vs-top difference is the slip itself, in samples
+    assert lag[i_bot] - lag[i_top] == pytest.approx(0.01 / STEP)
     # clamp: the per-sample total never leaves +/-MAX_SHIFT_OFFSET
-    lag = viewer._slip_lag(info, 11.5, 0.0, 1.0)
+    lag = viewer._slip_lag(info, 11.5, 0.0, 0.01, step_mm=STEP)
     assert lag[i_bot] == viewer.MAX_SHIFT_OFFSET
-    assert lag[i_top] == pytest.approx(10.5)
+    assert lag[i_top] == pytest.approx(11.0)
+    # no step (the scan's x spacing is not measured): honest no-op
+    lag = viewer._slip_lag(info, 4.0, 0.5, 0.01)
+    assert np.ndim(lag) == 0 and lag == pytest.approx(4.5)
     # a y range with no height: slip is a no-op (plain scalar)
     monkeypatch.setattr(viewer, "get_xy",
                         lambda info_: (x, np.zeros_like(y)))
-    lag = viewer._slip_lag(info, 4.0, 0.5, 1.0)
+    lag = viewer._slip_lag(info, 4.0, 0.5, 0.01, step_mm=STEP)
     assert np.ndim(lag) == 0 and lag == pytest.approx(4.5)
 
 
@@ -606,6 +614,7 @@ def test_shift_apply_slip_ramps_and_clamps(tmp_path, monkeypatch):
     monkeypatch.setattr(
         viewer, "estimate_stream_shift",
         lambda info_, det: {"applied": True, "lag": 4.0,
+                            "step_x_mm": STEP,
                             "serpentine": True, "note": None,
                             "version": viewer._STREAMSHIFT_VERSION})
     n = 120
@@ -613,24 +622,41 @@ def test_shift_apply_slip_ramps_and_clamps(tmp_path, monkeypatch):
     x, y = viewer.get_xy(info)
     w = ss.slip_weights(y)
     assert len(w) == n
-    # fractional: lag 4 + slip 0.6 ramps 4.6 (bottom) .. 3.4 (top). With
-    # the identity-valued stream the lerp reads src = m + lag[m] itself.
+    # fractional: lag 4 + slip 0.012 mm (= 1.2 samples of full difference
+    # at STEP = 0.01 mm, i.e. a +/-0.6-sample ramp) ramps the lag
+    # 4.6 (bottom) .. 3.4 (top). With the identity-valued stream the lerp
+    # reads src = m + lag[m] itself.
     zc, rep = viewer._shift_apply(info, "sdd3", z, fractional=True,
-                                  slip=0.6)
-    assert rep["slip"] == pytest.approx(0.6)
+                                  slip=0.012)
+    assert rep["slip"] == pytest.approx(0.012)
     assert rep["lag"] == pytest.approx(4.0)
     assert zc[0] == pytest.approx(4.6)               # bottom row: +0.6
     assert zc[108] == pytest.approx(111.4)           # top row: -0.6
     # integer: each sample's lag rounds independently (round(4.6) = 5,
     # round(3.4) = 3)
-    zi, _ = viewer._shift_apply(info, "sdd3", z, fractional=False, slip=0.6)
+    zi, _ = viewer._shift_apply(info, "sdd3", z, fractional=False,
+                                slip=0.012)
     assert zi[0] == 5.0
     assert zi[108] == 111.0
     # clamp: an oversized slip leaves the total inside +/-MAX (base
-    # 4 + 11.5 = 15.5 everywhere; every sample clips to exactly 12)
-    zc2, _ = viewer._shift_apply(info, "sdd3", z, offset=11.5, slip=1.0)
+    # 4 + 11.5 = 15.5 everywhere; a 0.07 mm slip = 7 samples of full
+    # difference ramps +/-3.5, so every sample is >= 12 and clips to
+    # exactly 12)
+    zc2, _ = viewer._shift_apply(info, "sdd3", z, offset=11.5, slip=0.07)
     np.testing.assert_allclose(zc2[:108], np.arange(12, 120))
     assert np.all(np.isnan(zc2[108:]))               # the +12 tail uncovered
+    # no step in the report: the slip cannot convert to samples, and an
+    # unconvertible slip is an honest no-op
+    monkeypatch.setattr(
+        viewer, "estimate_stream_shift",
+        lambda info_, det: {"applied": True, "lag": 4.0,
+                            "serpentine": True, "note": None,
+                            "version": viewer._STREAMSHIFT_VERSION})
+    zc3, rep3 = viewer._shift_apply(info, "sdd3", z, fractional=True,
+                                    slip=0.012)
+    z0, _ = viewer._shift_apply(info, "sdd3", z, fractional=True)
+    np.testing.assert_array_equal(zc3, z0)
+    assert rep3["slip"] == pytest.approx(0.012)      # the echo stays honest
 
 
 # --------------------------------------------------------------------------- #
@@ -714,11 +740,13 @@ def test_web_cluster_soff_reaches_viewer(monkeypatch):
 
 
 def test_slp_sanitiser():
+    # slp is mm of stage travel now: the request-side bound is
+    # MAX_SLIP_MM, not the sample-range bound
     from sgmviewer import web
     assert web._slp(0.4) == 0.4
     assert web._slp(-2.25) == -2.25
-    assert web._slp(100.0) == viewer.MAX_SHIFT_OFFSET
-    assert web._slp(-100.0) == -viewer.MAX_SHIFT_OFFSET
+    assert web._slp(100.0) == viewer.MAX_SLIP_MM
+    assert web._slp(-100.0) == -viewer.MAX_SLIP_MM
     assert web._slp(float("nan")) == 0.0
     assert web._slp(None) == 0.0
 
@@ -756,9 +784,9 @@ def test_web_map_slp_reaches_viewer_and_header(monkeypatch):
     sh = json.loads(r.headers["X-Shift"])
     assert sh["slip"] == 0.4 and sh["lag"] == 3.75
     assert "slip_hint" in sh       # the drift suggestion rides the header
-    # an out-of-range slip is clamped on the way in
+    # an out-of-range slip is clamped on the way in (mm bound)
     r = client.get("/api/dataset/1/map?det=sdd3&shift=1&slp=99")
-    assert captured["slip"] == viewer.MAX_SHIFT_OFFSET
+    assert captured["slip"] == viewer.MAX_SLIP_MM
 
 
 def test_web_summary_slp_reaches_viewer(monkeypatch):
@@ -808,3 +836,108 @@ def test_web_cluster_slp_reaches_viewer(monkeypatch):
     r = client.get("/api/dataset/1/cluster?det=sdd3&shift=1&slp=0.4")
     assert r.status_code == 200
     assert captured["slip"] == 0.4
+
+
+# --------------------------------------------------------------------------- #
+# the electronic baseline correction (bl): head-channel mean as offset
+# --------------------------------------------------------------------------- #
+
+def test_bl_sanitiser():
+    from sgmviewer import web
+    assert web._bl(16) == 16
+    assert web._bl(0) == 0
+    assert web._bl(-3) == 0                    # negative: off
+    assert web._bl(999) == viewer.MAX_BASELINE_N
+    assert web._bl("12") == 12
+    assert web._bl("abc") == 0
+    assert web._bl(None) == 0
+    assert web._bl(3.9) == 3                   # fractional: floor to int
+
+
+def test_roi_sum_baseline_zero_identical():
+    # the default (baseline_n = 0) must be byte-identical to the raw sum
+    arr = np.array([[10, 5, 5, 7, 3],
+                    [20, 4, 4, 12, 9]], dtype=np.uint32)
+    z0 = viewer.roi_sum(arr, 1, 4, bg=1)
+    zb = viewer.roi_sum(arr, 1, 4, bg=1, baseline_n=0)
+    np.testing.assert_array_equal(zb, z0)
+
+
+def test_roi_sum_baseline_subtracts_head_mean():
+    # the head (channels [0, 2)) defines the baseline; every channel
+    # above it loses the head mean of its own spectrum
+    arr = np.array([[10, 5, 5, 7, 3],
+                    [20, 4, 4, 12, 9]], dtype=np.uint32)
+    # head means: row 0 -> (10 + 5) / 2 = 7.5, row 1 -> (20 + 4) / 2 = 12
+    # corrected channels [2, 4): row 0 -> [5 - 7.5, 7 - 7.5] = [-2.5, -0.5],
+    #                          row 1 -> [4 - 12, 12 - 12] = [-8, 0]
+    z = viewer.roi_sum(arr, 2, 4, bg=0, baseline_n=2)
+    np.testing.assert_allclose(z, [-3.0, -8.0])
+    # the head channels themselves are untouched (they ARE the baseline)
+    zh = viewer.roi_sum(arr, 0, 2, bg=0, baseline_n=2)
+    np.testing.assert_allclose(zh, [15.0, 24.0])
+    # the raw array is never touched (the bins are cached and shared)
+    np.testing.assert_array_equal(
+        arr, [[10, 5, 5, 7, 3], [20, 4, 4, 12, 9]])
+
+
+def test_web_map_bl_reaches_viewer(monkeypatch):
+    from fastapi.testclient import TestClient
+    from sgmviewer import web
+
+    class _FakeInfo:
+        kind = "map"
+        detectors = ["sdd3"]
+        path = "/fake/scan"
+
+    captured = {}
+
+    def fake_single(info, det, **kw):
+        captured.update(kw)
+        return {"grid": np.zeros((8, 8)),
+                "extent": [0.0, 1.0, 0.0, 1.0],
+                "energy": 500.0, "era": "current",
+                "xrf_roi": [100.0, 110.0], "channels": [10, 11],
+                "n_points": 64, "shift": None}
+
+    monkeypatch.setattr(web, "_info_or_400", lambda scan_id: _FakeInfo())
+    monkeypatch.setattr(web.viewer, "get_single_map", fake_single)
+    client = TestClient(web.app)
+    r = client.get("/api/dataset/1/map?det=sdd3&bl=16")
+    assert r.status_code == 200
+    assert captured["baseline_n"] == 16
+    # out-of-range depths clamp on the way in
+    r = client.get("/api/dataset/1/map?det=sdd3&bl=999")
+    assert captured["baseline_n"] == viewer.MAX_BASELINE_N
+    # non-integer garbage is refused at the parameter layer (FastAPI's
+    # int parsing), not silently served raw
+    r = client.get("/api/dataset/1/map?det=sdd3&bl=abc")
+    assert r.status_code == 422
+    # fit mode serves raw counts: an honest 422, not a silent ignore
+    r = client.get("/api/dataset/1/map?det=sdd3&mode=fit&bl=16")
+    assert r.status_code == 422
+
+
+def test_web_summary_bl_reaches_viewer(monkeypatch):
+    from fastapi.testclient import TestClient
+    from sgmviewer import web
+
+    class _FakeInfo:
+        kind = "stack"
+        detectors = ["sdd3"]
+        path = "/fake/scan"
+
+    captured = {}
+
+    def fake_xas(info, **kw):
+        captured.update(kw)
+        return {"_grids": {"sdd3": (np.zeros((8, 8)),
+                                    [0.0, 1.0, 0.0, 1.0])},
+                "calibration": {}}
+
+    monkeypatch.setattr(web, "_info_or_400", lambda scan_id: _FakeInfo())
+    monkeypatch.setattr(web.viewer, "get_xas", fake_xas)
+    client = TestClient(web.app)
+    r = client.get("/api/dataset/1/summary?det=sdd3&bl=8")
+    assert r.status_code == 200
+    assert captured["baseline_n"] == 8

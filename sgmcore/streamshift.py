@@ -348,3 +348,30 @@ def rasterize(x: np.ndarray, y: np.ndarray, sig: np.ndarray,
     img = np.full((len(uy), len(ux)), np.nan)
     img[r, c] = sig
     return img, r, c, len(uy), len(ux)
+
+
+def baseline_correct(arr, n: int):
+    """Electronic baseline correction of a per-point spectrum array.
+
+    ``arr`` is (n_samples, n_channels) detector counts.  The mean of the
+    lowest ``n`` channels of each spectrum is that spectrum's electronic
+    baseline; it is subtracted from every channel above the head.  The
+    head channels themselves define the baseline and stay put.  Returns
+    a float64 copy - the caller's array is never touched (the raw bins
+    are cached and shared).
+
+    ``n <= 0`` disables the correction (the array comes back unchanged
+    as float64); ``n`` at or past the channel count is also a no-op
+    copy - there is nothing left to correct.  Counts are integers, so
+    the head mean is exact; non-finite inputs propagate as they are.
+    """
+    a = np.asarray(arr, dtype=np.float64)
+    if a.ndim != 2:
+        raise ValueError(f"baseline_correct needs a 2-D array, got {a.ndim}-D")
+    if n <= 0 or n >= a.shape[1]:
+        return a
+    head = a[:, :n]
+    base = head.mean(axis=1)
+    out = a.copy()
+    out[:, n:] -= base[:, None]
+    return out

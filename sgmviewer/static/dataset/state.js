@@ -164,8 +164,13 @@ const S = {
   compMeta: null,     // last composite fetch metadata (weights, per-det)
   shiftOff: 0,        // stream-shift nudge (stream samples) added to the
                       // measured lag; the estimate itself never changes
-  slip: 0,            // slip/drift term: ramp across the image height
-                      // (+slip at the bottom edge, -slip at the top)
+  slip: 0,            // slip/drift term (mm of stage travel): the full
+                      // bottom-vs-top nudge difference, ramped across the
+                      // image height (+slp/2 at the bottom edge, -slp/2
+                      // at the top)
+  baseline: 0,        // electronic baseline: how many of the lowest
+                      // detector channels are averaged into each
+                      // spectrum's baseline offset (0 = off)
   xasFit: null,       // last fit-intensity XAS payload (for the y label)
   // three-mode normalization: the selected F(E) source - null (nothing
   // chosen: raw view, no F(E) applied) | "inline:<channel 1-8>" (one MCC

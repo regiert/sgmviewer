@@ -350,22 +350,32 @@ function shiftNudge(d) {
 $("shiftL").addEventListener("click", () => shiftNudge(-0.25));
 $("shiftR").addEventListener("click", () => shiftNudge(0.25));
 $("shiftOffVal").addEventListener("dblclick", () => shiftNudge(-S.shiftOff));
-// slip (drift) term: ±0.1 stream samples of linear ramp across the image
-// height (stage slipped during the scan). Same wiring as the nudge.
+// slip (drift) term: ±0.01 mm of stage travel per click - the full
+// bottom-vs-top nudge difference, ramped across the image height (stage
+// slipped during the scan). Same wiring as the nudge.
 function slipNudge(d) {
   setSlip(S.slip + d);
   refreshMap();
   if (S.cl && S.info && S.info.kind !== "stack") runCluster(false);
 }
-$("slipL").addEventListener("click", () => slipNudge(-0.1));
-$("slipR").addEventListener("click", () => slipNudge(0.1));
+$("slipL").addEventListener("click", () => slipNudge(-0.01));
+$("slipR").addEventListener("click", () => slipNudge(0.01));
 $("slipVal").addEventListener("dblclick", () => slipNudge(-S.slip));
 // apply the measured drift suggestion (never auto-applied): the hint
 // button appears only when the last fetch's shift report implies a ramp
-// the current slip does not cover
+// the current slip does not cover. The hint rides the shift report in
+// stream samples; syncSlipHint converted it to mm (2 * hint * step).
 $("slipUse").addEventListener("click", () => {
   if (slipHintVal == null) return;
   slipNudge(slipHintVal - S.slip);
+});
+// electronic baseline: how many of the lowest detector channels define
+// the per-spectrum baseline offset (0 = off). Independent of the
+// stream-shift checkbox; the ROI-summed views fetch it (?bl=). Cluster
+// labels and line fits are unaffected (the endpoints serve them raw).
+$("blTxt").addEventListener("change", () => {
+  setBaseline($("blTxt").value);
+  refreshMap();
 });
 // the nudge/slip only do something with the shift correction on
 function syncShiftNudge() {

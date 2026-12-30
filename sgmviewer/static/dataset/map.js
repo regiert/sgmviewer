@@ -868,56 +868,78 @@ function setShiftOff(v) {
   pushUrlState();            // the nudge offset is shareable (?soff=)
 }
 
-// slip (drift) term: the correction ramps linearly across the image
-// height - +slip at the bottom edge, -slip at the top - for scans where
-// the stage slipped during the scan. Same wiring as the nudge, its own
-// URL param (?slp=).
+// slip (drift) term: the correction ramps the nudge linearly across the
+// image height - +slp/2 at the bottom edge, -slp/2 at the top, so slp is
+// the full bottom-vs-top difference in mm of stage travel - for scans
+// where the stage slipped during the scan. Same wiring as the nudge, its
+// own URL param (?slp=, mm).
 function slipQ() {
   return S.slip ? `&slp=${S.slip}` : "";
 }
 function setSlip(v) {
-  S.slip = Math.max(-12, Math.min(12, Math.round((+v || 0) * 100) / 100));
+  S.slip = Math.max(-5, Math.min(5, Math.round((+v || 0) * 1000) / 1000));
   const el = $("slipVal");
   if (el) el.textContent =
     (S.slip > 0 ? "+" : S.slip < 0 ? "-" : "±") +
-    Math.abs(S.slip).toFixed(2);
+    Math.abs(S.slip).toFixed(3);
   syncSlipHint();
   pushUrlState();            // the slip term is shareable (?slp=)
 }
 
+// electronic baseline: the mean of the lowest N detector channels is each
+// spectrum's baseline, subtracted from every higher channel (N = 0: off).
+// Its own URL param (?bl=); independent of the stream-shift checkbox.
+function baselineQ() {
+  return S.baseline ? `&bl=${S.baseline}` : "";
+}
+function setBaseline(v) {
+  S.baseline = Math.max(0, Math.min(64, Math.round(+v || 0)));
+  const el = $("blTxt");
+  if (el && document.activeElement !== el) el.value = S.baseline || "";
+  pushUrlState();            // the baseline depth is shareable (?bl=)
+}
+
 // the measured drift suggestion (slip_hint) rides the last grid fetch's
 // X-Shift header: a single detector sends one report, a composite one per
-// detector. The median of the finite hints is the scan's suggestion. It
-// is a suggestion only - the button applies it on click, nothing else.
-let slipHintVal = null;
+// detector. The hint is stream samples of half-amplitude ramp; the slider
+// is the full bottom-vs-top difference in mm, so the conversion is
+// 2 * hint * step_x_mm (the scan's measured x step, also in the header).
+// The median of the finite hints is the scan's suggestion. It is a
+// suggestion only - the button applies it on click, nothing else.
+let slipHintVal = null;      // in mm, or null when not measurable
 function shiftHints() {
   const out = [];
+  let step = 0;
   const walk = (o) => {
     if (!o || typeof o !== "object") return;
     if (isFinite(o.slip_hint)) out.push(+o.slip_hint);
+    if (!step && isFinite(o.step_x_mm) && o.step_x_mm > 0) {
+      step = +o.step_x_mm;
+    }
     for (const k in o) {
       if (o[k] && typeof o[k] === "object") walk(o[k]);
     }
   };
   walk(S.shift);
-  return out.sort((a, b) => a - b);
+  return {hints: out.sort((a, b) => a - b), step};
 }
 function syncSlipHint() {
   const btn = $("slipUse");
   if (!btn) return;
-  const hs = shiftHints();
-  slipHintVal = hs.length
-      ? hs[Math.floor(hs.length / 2)] : null;
+  const {hints, step} = shiftHints();
+  slipHintVal = (hints.length && step > 0)
+      ? 2 * hints[Math.floor(hints.length / 2)] * step : null;
   // show when the measurement implies a real ramp the current slip does
-  // not already cover (0.1 = one button step, 0.05 = "already there")
-  if (slipHintVal != null && Math.abs(slipHintVal) >= 0.1 &&
-      Math.abs(slipHintVal - S.slip) >= 0.05) {
+  // not already cover (0.005 mm ~ 0.1 samples at a 0.05 mm step,
+  // 0.002 mm = "already there")
+  if (slipHintVal != null && Math.abs(slipHintVal) >= 0.005 &&
+      Math.abs(slipHintVal - S.slip) >= 0.002) {
     btn.style.display = "";
     btn.textContent =
-      "hint " + (slipHintVal > 0 ? "+" : "") + slipHintVal.toFixed(2);
+      "hint " + (slipHintVal > 0 ? "+" : "") + slipHintVal.toFixed(3);
     btn.title = "the row-wise drift of this scan implies a slip of " +
-      slipHintVal.toFixed(2) + " stream samples (ramp across the image " +
-      "height) - click to apply it to the slider";
+      slipHintVal.toFixed(3) + " mm (full bottom-vs-top nudge difference " +
+      "across the image height) - click to apply it to the slider";
   } else {
     btn.style.display = "none";
   }
@@ -974,7 +996,7 @@ function refreshMap() {
     // SDD composite (with its combination view)
     const det = S.det === "composite"
       ? `det=composite&comp=${S.comp}` : `det=${S.det}`;
-    url = `/api/dataset/${SCAN_ID}/summary?${det}&bins=${bins}${xroi}${eroi}${shiftQ}${fracQ}${soffQ}`;
+    url = `/api/dataset/${SCAN_ID}/summary?${det}&bins=${bins}${xroi}${eroi}${shiftQ}${fracQ}${soffQ}${baselineQ()}`;
   } else {
     // energy mode: flat scans read their single excitation energy; stacks
     // cover the Σ window (fit maps sum the per-energy amplitudes)
@@ -993,7 +1015,10 @@ function refreshMap() {
                                : `det=composite&comp=${S.comp}`)
       : (stack && S.valueMode === "fit" && isMccDet(S.det)
          ? `det=${specDet()}` : `det=${S.det}`);
-    url = `/api/dataset/${SCAN_ID}/map?${det}${ev}${eroi}${xroi}&bins=${bins}${shiftQ}${fracQ}${soffQ}${fit}`;
+    // the baseline is an ROI-sum view option: fit mode serves raw counts
+    // (the endpoint 422s bl + mode=fit), so it is not sent there
+    const blQ = S.valueMode === "fit" ? "" : baselineQ();
+    url = `/api/dataset/${SCAN_ID}/map?${det}${ev}${eroi}${xroi}&bins=${bins}${shiftQ}${fracQ}${soffQ}${blQ}${fit}`;
   }
   const my = ++mapFetchSeq;
   busy("loading map…");
@@ -1033,6 +1058,7 @@ function refreshRgbMap(bins) {
   if (S.det === "composite") det = "composite";
   let url = `/api/dataset/${SCAN_ID}/map/rgb?det=${det}${ev}${eroi}&bins=${bins}` +
     `&mode=${fit ? "fit" : "roi"}${lines}${shiftQ}${fracQ}${soffQ}` +
+    (fit ? "" : baselineQ()) +
     (det === "composite" ? `&comp=${S.comp}` : "") +
     `&r=${encodeURIComponent(S.rgb.r.line)}&g=${encodeURIComponent(S.rgb.g.line)}` +
     `&b=${encodeURIComponent(S.rgb.b.line)}`;

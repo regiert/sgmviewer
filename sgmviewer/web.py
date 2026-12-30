@@ -3048,8 +3048,9 @@ def api_cluster(scan_id: int, det: str = "sdd3", eroi: str = "",
     applies the serpentine stream-shift correction to the label grid
     (integer resample of the label stream, matching the intensity map);
     ``soff`` is the user's nudge in stream samples, added to the measured
-    lag like on the intensity map, and ``slp`` is the drift term (linear
-    ramp across the raster height).
+    lag like on the intensity map, and ``slp`` is the drift term in mm of
+    stage travel (the full bottom-vs-top nudge difference, ramped across
+    the raster height).
     Returns the majority-vote label grid (base64 int8, row 0 = ymax), the
     cache token for ``cl=``/``ctok=`` on the spectrum endpoints,
     per-cluster centroids/counts and the inertia; ``elbow=1`` adds the
@@ -3106,7 +3107,7 @@ def api_dataset_map(scan_id: int, det: str, ev: float = -1.0,
                     bins: int = 256, mroi: str = "", bg: int = 6,
                     mode: str = "roi", line: str = "O_Ka",
                     shift: int = 0, frac: int = 0, soff: float = 0.0,
-                    slp: float = 0.0,
+                    slp: float = 0.0, bl: int = 0,
                     comp: str = "xrf", lines: str = "", eroi: str = ""):
     info = _info_or_400(scan_id)
     xrf_roi = (xlo, xhi) if xhi > xlo > -1.0 else viewer.DEFAULT_XRF_ROI
@@ -3168,7 +3169,7 @@ def api_dataset_map(scan_id: int, det: str, ev: float = -1.0,
                 422, "line-fit and MCC-channel maps are not "
                      "available for synthesized groups - the group's cube "
                      "carries no gen3 era tables or MCC frames")
-        if mroi.strip() or shift or frac or soff or slp:
+        if mroi.strip() or shift or frac or soff or slp or bl:
             raise HTTPException(
                 422, "map regions and stream-shift corrections are not "
                      "available for synthesized groups - every member is "
@@ -3281,6 +3282,12 @@ def api_dataset_map(scan_id: int, det: str, ev: float = -1.0,
     energy_roi = _parse_eroi(eroi)
     soff = _soff(soff)
     slp = _slp(slp)
+    bl = _bl(bl)
+    if bl and mode == "fit":
+        raise HTTPException(
+            422, "the electronic baseline correction applies to "
+                 "ROI-summed views; line fits carry their own background "
+                 "handling and serve raw counts")
     mcc_ch = re.fullmatch(r"mcc([0-7])", det)
     if mcc_ch:
         # MCC frame channels: window-integrated per-pixel sums (stacks go
@@ -3327,14 +3334,14 @@ def api_dataset_map(scan_id: int, det: str, ev: float = -1.0,
                         energy_roi=energy_roi, map_roi=map_roi,
                         bins=min(bins, viewer.MAX_GRID_BINS), bg=bg,
                         shift=bool(shift), fractional=bool(frac),
-                        shift_offset=soff, slip=slp)
+                        shift_offset=soff, slip=slp, baseline_n=bl)
                 else:
                     out = viewer.get_composite_view_map(
                         info, view=comp, ev=None if ev < 0 else ev,
                         xrf_roi=xrf_roi, map_roi=map_roi,
                         bins=min(bins, viewer.MAX_GRID_BINS),
                         bg=bg, shift=bool(shift), fractional=bool(frac),
-                        shift_offset=soff, slip=slp)
+                        shift_offset=soff, slip=slp, baseline_n=bl)
             else:
                 out = viewer.get_composite_map(info,
                                                ev=None if ev < 0 else ev,
@@ -3345,7 +3352,7 @@ def api_dataset_map(scan_id: int, det: str, ev: float = -1.0,
                                                fractional=bool(frac),
                                                comp=comp,
                                                shift_offset=soff,
-                                               slip=slp)
+                                               slip=slp, baseline_n=bl)
         except viewer.UnsupportedScan as exc:
             raise HTTPException(409 if mode == "fit" else 422,
                                 str(exc)) from exc
@@ -3391,7 +3398,8 @@ def api_dataset_map(scan_id: int, det: str, ev: float = -1.0,
                                     bins=min(bins, viewer.MAX_GRID_BINS),
                                     bg=bg, shift=bool(shift),
                                     fractional=bool(frac),
-                                    shift_offset=soff, slip=slp)
+                                    shift_offset=soff, slip=slp,
+                                    baseline_n=bl)
     except viewer.UnsupportedScan as exc:
         raise HTTPException(422, str(exc)) from exc
     extra = {"Energy": out["energy"] if out["energy"] is not None else "",
@@ -3442,7 +3450,8 @@ def _shift_summary(shift: dict) -> dict:
     the check on the one-lag-per-scan assumption and ``energy_lags`` the
     per-energy diagnostics behind it. ``offset`` is the user's nudge in
     stream samples (added to the measured ``lag`` before resampling),
-    ``slip`` the user's drift term (linear ramp across the raster height)
+    ``slip`` the user's drift term in mm of stage travel (the full
+    bottom-vs-top nudge difference, ramped across the raster height)
     and ``slip_hint`` the measured drift suggestion (None when the raster
     has no measurable height)."""
     return {k: shift.get(k) for k in
@@ -3467,15 +3476,31 @@ def _soff(v: float) -> float:
 
 def _slp(v: float) -> float:
     """Sanitise the ``slp`` query parameter (the stream-shift slip/drift
-    term): finite and within the same measurement search range as the
-    nudge - the per-sample total is clipped downstream anyway."""
+    term, in mm of stage travel - the full bottom-vs-top nudge difference
+    the correction ramps across the raster height). The mm-to-samples
+    conversion happens server-side at application time (the scan's x
+    step); the per-sample effective lag is clipped to the measurement
+    search range downstream."""
     try:
         v = float(v)
     except (TypeError, ValueError):
         return 0.0
     if not math.isfinite(v):
         return 0.0
-    return max(-viewer.MAX_SHIFT_OFFSET, min(viewer.MAX_SHIFT_OFFSET, v))
+    return max(-viewer.MAX_SLIP_MM, min(viewer.MAX_SLIP_MM, v))
+
+
+def _bl(v: int) -> int:
+    """Sanitise the ``bl`` query parameter (the electronic baseline: how
+    many of the lowest detector channels are averaged into each spectrum's
+    baseline offset; 0 = off). Non-numeric values and out-of-range counts
+    fall back to 0 / the bound - the correction is a view option, never a
+    reason to refuse a fetch."""
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(viewer.MAX_BASELINE_N, n))
 
 
 def _rgb_grid_response(out: dict, extra: dict | None = None) -> Response:
@@ -3556,7 +3581,7 @@ def api_dataset_map_rgb(scan_id: int, det: str = "sdd3", ev: float = -1.0,
                         bins: int = 256, mroi: str = "",
                         mode: str = "roi", lines: str = "",
                         shift: int = 0, frac: int = 0, soff: float = 0.0,
-                        slp: float = 0.0,
+                        slp: float = 0.0, bl: int = 0,
                         r: str = "Fe_La", g: str = "Ca_La", b: str = "S_Ka",
                         rroi: str = "", groi: str = "", broi: str = "",
                         eroi: str = "", comp: str = "sum"):
@@ -3582,6 +3607,7 @@ def api_dataset_map_rgb(scan_id: int, det: str = "sdd3", ev: float = -1.0,
     sel = [x for x in lines.split(",") if x.strip()] if lines else None
     soff = _soff(soff)
     slp = _slp(slp)
+    bl = _bl(bl)
 
     def _parse_roi_ev(s: str):
         if not s:
@@ -3606,7 +3632,7 @@ def api_dataset_map_rgb(scan_id: int, det: str = "sdd3", ev: float = -1.0,
                 422, "line-fit RGB maps are not available for gen1/2 "
                      ".nxs scans and synthesized groups - the detectors "
                      "have no characterized profile to fit against")
-        if mroi.strip() or shift or frac or soff or slp:
+        if mroi.strip() or shift or frac or soff or slp or bl:
             raise HTTPException(
                 422, "map regions and stream-shift corrections are not "
                      "available for gen1/2 .nxs scans and synthesized "
@@ -3679,6 +3705,10 @@ def api_dataset_map_rgb(scan_id: int, det: str = "sdd3", ev: float = -1.0,
         extra = ({"Composite": json.dumps(out["composite"])}
                  if out.get("composite") else None)
         return _rgb_grid_response(out, extra)
+    if bl and mode == "fit":
+        raise HTTPException(
+            422, "the electronic baseline correction applies to ROI-mode "
+                 "RGB maps; line fits carry their own background handling")
     try:
         out = viewer.get_rgb_map(info, det, channels,
                                  ev=None if ev < 0 else ev,
@@ -3686,7 +3716,8 @@ def api_dataset_map_rgb(scan_id: int, det: str = "sdd3", ev: float = -1.0,
                                  map_roi=map_roi, lines=sel, mode=mode,
                                  shift=bool(shift), fractional=bool(frac),
                                  energy_roi=_parse_eroi(eroi),
-                                 view=comp, shift_offset=soff, slip=slp)
+                                 view=comp, shift_offset=soff, slip=slp,
+                                 baseline_n=bl)
     except viewer.UnsupportedScan as exc:
         raise HTTPException(409, str(exc)) from exc
     return _rgb_grid_response(out)
@@ -3985,7 +4016,8 @@ def api_dataset_summary(scan_id: int, det: str, eroi: str = "",
                         xlo: float = -1.0, xhi: float = -1.0,
                         bins: int = 256, mroi: str = "", bg: int = 0,
                         comp: str = "sum", shift: int = 0, frac: int = 0,
-                        soff: float = 0.0, slp: float = 0.0):
+                        soff: float = 0.0, slp: float = 0.0,
+                        bl: int = 0):
     """XRF-ROI map integrated over the excitation-energy window (binary).
     ``det`` is a detector, an MCC frame channel (mcc0..mcc7, "i0" being the
     historical name for mcc0), or "composite" - the SDD rasters combined
@@ -3994,9 +4026,12 @@ def api_dataset_summary(scan_id: int, det: str, eroi: str = "",
     stream lag per detector resamples the window-integrated value stream
     before binning (MCC frame channels are not stage rasters and ignore
     it); ``frac=1`` lets the correction blend the two recordings bounding
-    each position; ``frac=1`` lets the correction blend the two recordings
-    bounding each position; ``soff`` nudges the correction by that many
-    stream samples and ``slp`` adds the slip (drift) ramp."""
+    each position; ``soff`` nudges the correction by that many
+    stream samples and ``slp`` adds the slip (drift) ramp - mm of stage
+    travel, the full bottom-vs-top nudge difference across the raster
+    height. ``bl`` applies the electronic baseline correction (the mean
+    of the lowest that many detector channels, subtracted from every
+    higher channel; 0 = off)."""
     info = _info_or_400(scan_id)
     if getattr(info, "source", "gen3") == "sample" \
             and getattr(info, "mesh", None):
@@ -4018,6 +4053,7 @@ def api_dataset_summary(scan_id: int, det: str, eroi: str = "",
     xrf_roi = (xlo, xhi) if xhi > xlo > -1.0 else viewer.DEFAULT_XRF_ROI
     soff = _soff(soff)
     slp = _slp(slp)
+    bl = _bl(bl)
     if getattr(info, "source", "gen3") == "sample":
         # G5d: the synthesized group's summary map - the XRF-ROI sum at
         # each lattice cell, integrated over the Σ window (eroi) or every
@@ -4035,7 +4071,7 @@ def api_dataset_summary(scan_id: int, det: str, eroi: str = "",
                 422, "map regions are not available for synthesized "
                      "groups - every member is one cell of the raster "
                      "(use the Σ energy window instead)")
-        if shift or frac or soff or slp:
+        if shift or frac or soff or slp or bl:
             raise HTTPException(
                 422, "stream-shift corrections are not available for "
                      "synthesized groups - every member is one cell of "
@@ -4069,7 +4105,7 @@ def api_dataset_summary(scan_id: int, det: str, eroi: str = "",
                 info, view=comp, xrf_roi=xrf_roi, energy_roi=energy_roi,
                 map_roi=map_roi, bins=min(bins, viewer.MAX_GRID_BINS),
                 bg=bg, shift=bool(shift), fractional=bool(frac),
-                shift_offset=soff, slip=slp)
+                shift_offset=soff, slip=slp, baseline_n=bl)
         except viewer.UnsupportedScan as exc:
             raise HTTPException(422, str(exc)) from exc
         extra = {"Detector": "composite", "Composite-View": comp,
@@ -4098,7 +4134,8 @@ def api_dataset_summary(scan_id: int, det: str, eroi: str = "",
                                 bins=min(bins, viewer.MAX_GRID_BINS), bg=bg,
                                 shift_dets=shift_dets,
                                 fractional=bool(frac),
-                                shift_offset=soff, slip=slp)
+                                shift_offset=soff, slip=slp,
+                                baseline_n=bl)
     except viewer.UnsupportedScan as exc:
         raise HTTPException(422, str(exc)) from exc
     hit = viewer.cached_grid(result, grid_key)

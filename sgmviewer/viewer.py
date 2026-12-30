@@ -66,10 +66,21 @@ MAX_GRID_BINS = 512
 # user nudge range for the stream-shift correction (stream samples): the
 # pairwise estimator's own search range, so a nudge can never push the
 # effective lag outside what the measurement could have found. The slip
-# (drift) term shares the bound: the per-sample total (lag + nudge + slip
-# ramp) is clipped to it, so neither term alone nor their sum can push the
-# effective lag past the measurable window
+# (drift) term shares the bound per sample: the per-sample total (lag +
+# nudge + slip ramp) is clipped to it, so neither term alone nor their
+# sum can push the effective lag past the measurable window
 MAX_SHIFT_OFFSET = 12.0
+# the slip (drift) term is expressed in mm of stage travel - the full
+# bottom-vs-top nudge difference - and converted through the scan's x step;
+# this is the request-side bound (the per-sample clip above still applies)
+MAX_SLIP_MM = 5.0
+# electronic baseline correction: the mean of the lowest BASELINE_N
+# detector channels is each spectrum's baseline, subtracted from every
+# higher channel. 16 = the SDD discriminator threshold (channels below it
+# read zero, so the correction is an honest no-op there); the user may
+# widen the head up to MAX_BASELINE_N channels
+BASELINE_N = 16
+MAX_BASELINE_N = 64
 
 
 class UnsupportedScan(Exception):
@@ -995,9 +1006,20 @@ def ev_roi_channels(profile, ev_lo: float, ev_hi: float) -> tuple[int, int]:
     return (max(0, min(lo, 255)), max(0, min(hi, 256)))
 
 
-def roi_sum(arr: np.ndarray, lo: int, hi: int, bg: int = 0) -> np.ndarray:
+def roi_sum(arr: np.ndarray, lo: int, hi: int, bg: int = 0,
+            baseline_n: int = 0) -> np.ndarray:
     """Counts in channels [lo, hi) per spectrum, minus a flat background from
-    ``bg`` channels on each side (sgmxrf.pixelmaps.roi_counts convention)."""
+    ``bg`` channels on each side (sgmxrf.pixelmaps.roi_counts convention).
+
+    ``baseline_n`` > 0 first subtracts each spectrum's electronic baseline
+    - the mean of its lowest ``baseline_n`` channels (sgmcore.streamshift.
+    baseline_correct) - from every higher channel; the head channels define
+    the baseline and are left alone. 0 (the default) leaves the sum
+    byte-identical to the raw counts."""
+    if baseline_n and baseline_n > 0:
+        if _streamshift is None:
+            raise UnsupportedScan("sgmcore.streamshift unavailable")
+        arr = _streamshift.baseline_correct(arr, int(baseline_n))
     n = arr.shape[1]
     lo = max(0, min(lo, n))
     hi = max(lo, min(hi, n))
@@ -1491,13 +1513,17 @@ def _spectra_for(info, det: str, energies: list, ev_dirs: dict):
 # ---- xas base product -------------------------------------------------------
 
 def _xas_sig(xrf_roi, bg, per_det_ch, cal, map_roi, map_poly, energy_roi,
-             cluster_key) -> str:
+             cluster_key, baseline_n=0) -> str:
+    # the baseline depth only rides the signature when it is on: with the
+    # default (0) the key stays byte-identical to the pre-baseline builds,
+    # so existing in-memory and on-disk base products survive untouched
+    extra = int(baseline_n) if baseline_n and baseline_n > 0 else ""
     return _grid_key(
         xrf_roi, bg, json.dumps(per_det_ch, sort_keys=True),
         json.dumps({d: [c["gain"], c["offset"], c["era"], c["epoch"],
                         c["position"]] for d, c in sorted(cal.items())},
                    sort_keys=True, default=str),
-        map_roi, map_poly, energy_roi, cluster_key)
+        map_roi, map_poly, energy_roi, cluster_key, extra)
 
 
 def _xas_disk_name(info, kind: str, text: str) -> str:
@@ -1549,9 +1575,15 @@ def _xas_base_load(info, path, stamp, n_pts):
         return None
 
 
-def _xas_pass(info, ev_dirs, x, y, n_pts, per_det_ch, bg, mask, energy_roi):
+def _xas_pass(info, ev_dirs, x, y, n_pts, per_det_ch, bg, mask, energy_roi,
+              baseline_n=0):
     """One read pass over the completed energies: the bins-independent base
     product (all detectors, MCC, spectra table, per-point window sums).
+
+    ``baseline_n`` > 0 applies the electronic baseline correction to the
+    ROI sums (and the intensities derived from them); the persisted spectra
+    table stays raw counts - it feeds the fit machinery, which has its own
+    background handling.
 
     Detector files *and* the per-energy MCC frame are fetched through
     :func:`_read_pool` with a bounded lookahead: the next
@@ -1636,7 +1668,8 @@ def _xas_pass(info, ev_dirs, x, y, n_pts, per_det_ch, bg, mask, energy_roi):
                     spec_new.setdefault(ev, {"stamp": stamp, "spec": {}})[
                         "spec"][det] = (_raster_spectrum(arr), arr.shape[0])
                 ch = per_det_ch.get(det)
-                z = roi_sum(arr, *ch, bg=bg) if ch else None
+                z = (roi_sum(arr, *ch, bg=bg, baseline_n=baseline_n)
+                     if ch else None)
                 if z is None:
                     continue
                 m = min(len(z), n_pts) if n_pts else len(z)
@@ -3459,7 +3492,8 @@ def get_xas(info: ScanInfo, xrf_roi: tuple[float, float] = DEFAULT_XRF_ROI,
             shift_dets: list[str] | None = None,
             fractional: bool = False,
             shift_offset: float = 0.0,
-            slip: float = 0.0) -> dict:
+            slip: float = 0.0,
+            baseline_n: int = 0) -> dict:
     """Full stack XAS: per-detector XRF-ROI-summed intensity vs excitation
     energy, MCC, and energy-ROI summary point clouds (gridded float32).
 
@@ -3507,15 +3541,16 @@ def get_xas(info: ScanInfo, xrf_roi: tuple[float, float] = DEFAULT_XRF_ROI,
                   for d in info.detectors}
 
     h5m = os.path.getmtime(info.h5_file) if info.h5_file else 0
+    bl = int(baseline_n or 0)
     sig = _xas_sig(xrf_roi, bg, per_det_ch, cal, map_roi, map_poly,
-                   energy_roi, cluster_key)
+                   energy_roi, cluster_key, bl)
     base_key = _grid_key(info.path, h5m, len(info.completed_energies), sig)
     cache_key = _grid_key(
         base_key, bins,
         json.dumps(sorted(shift_dets)) if shift_dets else "",
         "frac" if fractional else "",
         _clamp_shift_offset(shift_offset) if shift_dets else 0.0,
-        _clamp_shift_offset(slip) if shift_dets else 0.0)
+        _clamp_slip(slip) if shift_dets else 0.0)
     with _lock:
         if cache_key in _xas_cache:
             return _xas_cache[cache_key]
@@ -3543,7 +3578,7 @@ def get_xas(info: ScanInfo, xrf_roi: tuple[float, float] = DEFAULT_XRF_ROI,
 
         if base is None:
             fresh = _xas_pass(info, ev_dirs, x, y, n_pts, per_det_ch, bg,
-                              mask, energy_roi)
+                              mask, energy_roi, bl)
             if fresh is not None:
                 base = fresh
                 if disk_ok and base_path:
@@ -3557,7 +3592,7 @@ def get_xas(info: ScanInfo, xrf_roi: tuple[float, float] = DEFAULT_XRF_ROI,
                                xrf_roi, bins, map_roi, map_poly,
                                cluster_mask, shift_dets, fractional,
                                _clamp_shift_offset(shift_offset),
-                               _clamp_shift_offset(slip))
+                               _clamp_slip(slip))
         with _lock:
             if len(_xas_cache) > _MAX_XAS:
                 _xas_cache.clear()
@@ -3581,7 +3616,7 @@ def _xas_assemble(info, base, x, y, n_pts, cal, per_det_ch, xrf_roi, bins,
     shifted: dict[str, np.ndarray] = {}
     shift_report: dict = {}
     soff = _clamp_shift_offset(shift_offset)
-    slp = _clamp_shift_offset(slip)
+    slp = _clamp_slip(slip)
     for det in shift_dets or ():
         if not has_summary.get(det):
             continue
@@ -3595,7 +3630,9 @@ def _xas_assemble(info, base, x, y, n_pts, cal, per_det_ch, xrf_roi, bins,
                    offset=soff, slip=slp)
         if rep.get("applied") and rep.get("lag") is not None:
             shifted[det] = _streamshift.resample_stream(
-                summaries[det], _slip_lag(info, rep["lag"], soff, slp),
+                summaries[det],
+                _slip_lag(info, rep["lag"], soff, slp,
+                          rep.get("step_x_mm")),
                 fractional=fractional)
         shift_report[det] = rep
 
@@ -3849,31 +3886,55 @@ def _clamp_shift_offset(offset) -> float:
     return float(np.clip(off, -MAX_SHIFT_OFFSET, MAX_SHIFT_OFFSET))
 
 
-def _slip_lag(info, lag: float, off: float, slip) -> "float | np.ndarray":
-    """The correction lag for one resample: a scalar, or one value per
-    stream sample when a slip is set.
-
-    ``slip`` is the drift term in stream samples: the effective lag ramps
-    linearly across the raster's height, +slip at the bottom edge (y min)
-    and -slip at the top edge (y max), around ``lag + off`` at the
-    mid-line. It exists because the measured lag is one scan-wide constant
-    while the stage can slip during the scan - one edge of the image
-    aligns and the other does not, and a nudge (a uniform offset) cannot
-    fix both. slip = 0, or a y range with no height (no raster), returns
-    the plain scalar, keeping every existing result byte-identical. The
-    per-sample total is clipped to the measurement search range."""
+def _clamp_slip(slip) -> float:
+    """Sanitise the user's slip (drift) term, in mm of stage travel:
+    finite and within the request-side bound. The mm-to-samples conversion
+    happens at application time (the scan's x step is a measurement
+    property, not a request property); the per-sample effective lag is
+    still clipped to the measurement search range downstream."""
     try:
         s = float(slip or 0.0)
     except (TypeError, ValueError):
-        s = 0.0
+        return 0.0
+    if not np.isfinite(s):
+        return 0.0
+    return float(np.clip(s, -MAX_SLIP_MM, MAX_SLIP_MM))
+
+
+def _slip_lag(info, lag: float, off: float, slip, step_mm: float = 0.0):
+    """The correction lag for one resample: a scalar, or one value per
+    stream sample when a slip is set.
+
+    ``slip`` is the drift term in **mm of stage travel**: the full
+    bottom-vs-top difference in the nudge the correction applies. It is
+    converted through the scan's x step (``step_mm``, the median x spacing
+    of the recorded positions) into stream samples, and split symmetrically
+    around ``lag + off`` at the mid-line: +slip/2 samples at the bottom
+    edge (y min), -slip/2 at the top edge (y max). It exists because the
+    measured lag is one scan-wide constant while the stage can slip during
+    the scan - one edge of the image aligns and the other does not, and a
+    nudge (a uniform offset) cannot fix both.
+
+    slip = 0, a non-finite slip, a y range with no height (no raster), or
+    an unknown/zero x step returns the plain scalar - every existing
+    result stays byte-identical. The per-sample total is clipped to the
+    measurement search range."""
+    s_mm = _clamp_slip(slip)
     base = lag + _clamp_shift_offset(off)
-    if not np.isfinite(s) or s == 0.0:
+    if s_mm == 0.0:
         return base
+    try:
+        step = float(step_mm or 0.0)
+    except (TypeError, ValueError):
+        step = 0.0
+    if not np.isfinite(step) or step <= 0.0:
+        return base          # no mm -> samples conversion: honest no-op
+    s = s_mm / step          # the full bottom-vs-top difference, samples
     _x, y = get_xy(info)
     w = _streamshift.slip_weights(y)
     if not w.any():
         return base
-    return np.clip(base + s * w, -MAX_SHIFT_OFFSET, MAX_SHIFT_OFFSET)
+    return np.clip(base + 0.5 * s * w, -MAX_SHIFT_OFFSET, MAX_SHIFT_OFFSET)
 
 
 def _shift_apply(info, det: str, z: np.ndarray, fractional: bool = False,
@@ -3888,18 +3949,19 @@ def _shift_apply(info, det: str, z: np.ndarray, fractional: bool = False,
     streams such as cluster labels always take the integer path).
     ``offset`` is the user's fine-tuning nudge in stream samples, added to
     the measured lag before resampling (the estimate itself never changes).
-    ``slip`` is the drift term: the effective lag ramps linearly across
-    the raster height (+slip at the bottom edge, -slip at the top), for
-    scans where the stage slipped during the scan (see _slip_lag).
+    ``slip`` is the drift term in mm of stage travel: the full bottom-vs-top
+    difference in the nudge, converted through the scan's x step and ramped
+    linearly across the raster height (+ at the bottom edge, - at the top),
+    for scans where the stage slipped during the scan (see _slip_lag).
     """
     rep = estimate_stream_shift(info, det)
     off = _clamp_shift_offset(offset)
-    slp = _clamp_shift_offset(slip)
+    slp = _clamp_slip(slip)
     rep = dict(rep, fractional=bool(fractional and rep.get("applied")),
                offset=off, slip=slp)
     if rep.get("applied") and rep.get("lag") is not None:
         z = _streamshift.resample_stream(
-            z, _slip_lag(info, rep["lag"], off, slp),
+            z, _slip_lag(info, rep["lag"], off, slp, rep.get("step_x_mm")),
             fractional=fractional)
     return z, rep
 
@@ -3910,7 +3972,8 @@ def get_single_map(info: ScanInfo, det: str, ev: float | None = None,
                    bg: int = 6, shift: bool = False,
                    fractional: bool = False,
                    shift_offset: float = 0.0,
-                   slip: float = 0.0) -> dict:
+                   slip: float = 0.0,
+                   baseline_n: int = 0) -> dict:
     """Gridded XRF-ROI map at one energy (stacks) or the only energy (flat
     survey/map dirs).
 
@@ -3921,7 +3984,11 @@ def get_single_map(info: ScanInfo, det: str, ev: float | None = None,
     ``shift`` applies the serpentine stream-shift correction (one scan-wide
     lag per detector, resampling the value stream before binning);
     ``fractional`` lets the correction blend the two recordings bounding
-    each position instead of taking the nearest one.
+    each position instead of taking the nearest one. ``slip`` is the drift
+    term in mm of stage travel (the full bottom-vs-top nudge difference,
+    ramped across the raster height). ``baseline_n`` > 0 subtracts each
+    spectrum's electronic baseline (the mean of its lowest ``baseline_n``
+    channels) from every higher channel before the ROI sum.
     """
     x, y = get_xy(info)
     cal = calibration_for(info)
@@ -3948,7 +4015,7 @@ def get_single_map(info: ScanInfo, det: str, ev: float | None = None,
         raise UnsupportedScan("detector file unreadable")
     ch = ev_roi_channels(c["profile"], *xrf_roi) if c.get("profile") is not None \
         else DEFAULT_CHANNEL_ROI
-    z = roi_sum(arr, *ch, bg=bg)
+    z = roi_sum(arr, *ch, bg=bg, baseline_n=baseline_n)
     shift_info = None
     if shift:
         z, shift_info = _shift_apply(info, det, z, fractional, shift_offset, slip)
@@ -4203,14 +4270,16 @@ def get_composite_map(info: ScanInfo, ev: float | None = None,
                       fractional: bool = False,
                       comp: str = "xrf",
                       shift_offset: float = 0.0,
-                      slip: float = 0.0) -> dict:
+                      slip: float = 0.0,
+                      baseline_n: int = 0) -> dict:
     """Synthetic map combining every SDD's view of the sample.
 
     Each detector contributes its own ROI-summed raster (own calibration
-    channels, own stream-shift correction); the rasters are unmixed per
-    display pixel into fluorescence and scatter components (see the
-    composite section comment). ``comp`` selects the view: xrf | scatter |
-    aniso | sum (COMPOSITE_COMPS).
+    channels, own stream-shift correction, own electronic baseline when
+    ``baseline_n`` > 0); the rasters are unmixed per display pixel into
+    fluorescence and scatter components (see the composite section
+    comment). ``comp`` selects the view: xrf | scatter | aniso | sum
+    (COMPOSITE_COMPS).
     """
     if comp not in COMPOSITE_COMPS:
         raise UnsupportedScan(
@@ -4252,7 +4321,7 @@ def get_composite_map(info: ScanInfo, ev: float | None = None,
         c = cal.get(det, {})
         ch = ev_roi_channels(c["profile"], *xrf_roi) \
             if c.get("profile") is not None else DEFAULT_CHANNEL_ROI
-        z = roi_sum(arr, *ch, bg=bg)
+        z = roi_sum(arr, *ch, bg=bg, baseline_n=baseline_n)
         if shift:
             # resample the value stream (the estimator reuses the bin just
             # read; positions and hit counts stay put)
@@ -4300,18 +4369,21 @@ def get_composite_summary(info: ScanInfo, view: str = "sum",
                           bg: int = 0, shift: bool = False,
                           fractional: bool = False,
                           shift_offset: float = 0.0,
-                          slip: float = 0.0) -> dict:
+                          slip: float = 0.0,
+                          baseline_n: int = 0) -> dict:
     """SDD composite ROI map over the excitation-energy window (stacks):
     every SDD's window-integrated raster (get_xas summary, same cache) is
     combined with one of the COMPOSITE_VIEWS. ``shift`` applies the
     stream-shift correction to every SDD's integrated raster before the
-    combination - each detector carries its own scan-wide estimate."""
+    combination - each detector carries its own scan-wide estimate.
+    ``baseline_n`` > 0 applies the electronic baseline correction inside
+    the summed rasters (get_xas)."""
     sdds = [d for d in info.detectors if d.startswith("sdd")]
     res = get_xas(info, xrf_roi=xrf_roi, energy_roi=energy_roi,
                   map_roi=map_roi, bins=bins, bg=bg,
                   shift_dets=sdds if shift else None,
                   fractional=fractional, shift_offset=shift_offset,
-                  slip=slip)
+                  slip=slip, baseline_n=baseline_n)
     grids, extent = [], None
     for d in sdds:
         hit = res.get("_grids", {}).get(d)
@@ -4337,11 +4409,13 @@ def get_composite_view_map(info: ScanInfo, view: str = "sum",
                            fractional: bool = False,
                            ev: float | None = None,
                            shift_offset: float = 0.0,
-                           slip: float = 0.0) -> dict:
+                           slip: float = 0.0,
+                           baseline_n: int = 0) -> dict:
     """SDD composite map for flat scans: every detector's ROI raster (its
-    own calibrated channels, own stream-shift correction - the
-    get_composite_map loop without the fluorescence/scatter unmixing)
-    combined with one of the COMPOSITE_VIEWS."""
+    own calibrated channels, own stream-shift correction, own electronic
+    baseline when ``baseline_n`` > 0 - the get_composite_map loop without
+    the fluorescence/scatter unmixing) combined with one of the
+    COMPOSITE_VIEWS."""
     if view not in COMPOSITE_VIEWS:
         raise UnsupportedScan(
             f"composite view must be one of {COMPOSITE_VIEWS}")
@@ -4380,7 +4454,7 @@ def get_composite_view_map(info: ScanInfo, view: str = "sum",
         c = cal.get(det, {})
         ch = ev_roi_channels(c["profile"], *xrf_roi) \
             if c.get("profile") is not None else DEFAULT_CHANNEL_ROI
-        z = roi_sum(arr, *ch, bg=bg)
+        z = roi_sum(arr, *ch, bg=bg, baseline_n=baseline_n)
         del arr
         if shift:
             z, shifts[det] = _shift_apply(info, det, z, fractional,
@@ -5801,7 +5875,8 @@ def get_rgb_map(info, det="sdd3", channels=None, ev=None, bins=256,
                 map_roi=None, shift: bool = False, lines=None, mode="roi",
                 energy_roi=None, view=None, fractional: bool = False,
                 shift_offset: float = 0.0,
-                slip: float = 0.0):
+                slip: float = 0.0,
+                baseline_n: int = 0):
     """Gridded 3-channel RGB map for element overlay visualization.
 
     ``channels`` is a list of three dicts, each with:
@@ -5824,6 +5899,10 @@ def get_rgb_map(info, det="sdd3", channels=None, ev=None, bins=256,
     ``shift`` applies the serpentine stream-shift correction (one scan-wide
     lag per detector) to the per-detector value stream before binning; all
     three channels share the geometry and get the same resample.
+    ``baseline_n`` > 0 applies the electronic baseline correction (the mean
+    of the lowest ``baseline_n`` channels, subtracted from every higher
+    channel) to the ROI sums - roi mode only; fit mode carries its own
+    background handling.
 
     Returns a dict with ``grid`` of shape (3, ny, nx) float32, where the
     first axis is [R, G, B].
@@ -5921,7 +6000,8 @@ def get_rgb_map(info, det="sdd3", channels=None, ev=None, bins=256,
                 if arr is None:
                     continue
                 for ci in range(3):
-                    z = roi_sum(arr, *channel_rois[d][ci], bg=6)
+                    z = roi_sum(arr, *channel_rois[d][ci], bg=6,
+                                baseline_n=baseline_n)
                     nn = min(len(z), n_pts)
                     acc[(d, ci)][:nn] += z[:nn]
                     has[(d, ci)] = True
