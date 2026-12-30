@@ -364,6 +364,19 @@ def assign_peaks(counts: np.ndarray, excitation_ev: float,
         if 0 <= ch < SDD_NUM_CHANNELS - 3:
             design[nm] = profile.line_shape(k * excitation_ev)
             names.append(nm)
+    if not names:
+        # Nothing to fit against at this excitation: every reachable emission
+        # line sits above the detector range (design_matrix drops it) and no
+        # scatter column lands in the channel window. Solve nothing and report
+        # the reason - an empty design would make column_stack([]) raise a raw
+        # numpy message that leaked out as an endpoint error.
+        peaks = find_peaks(y, profile, min_sigma=min_sigma)
+        for p in peaks:
+            p.assigned, p.element, p.role, p.weight = "", "", "", 0.0
+        return Assignment(
+            peaks=peaks, unassigned=list(peaks),
+            notes=[f"no emission line or scatter model within the detector "
+                   f"range at {excitation_ev:g} eV excitation"])
     # penalty: penalty * sigma of each emission line amplitude. Sigma from the
     # weighted design (diagonal of pinv(A^T A) scaled by the reduced chi2 of a
     # first pass), computed once.

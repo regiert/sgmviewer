@@ -204,3 +204,26 @@ def test_line_z_maps_peaks_to_line_significance():
     a = xp.assign_peaks(y, 700.0, PROFILE, two_theta_deg=90.0)
     lz = a.line_z()
     assert lz.get("C_Ka", 0) > 0 and lz.get("O_Ka", 0) > 0
+
+
+def test_assign_peaks_without_model_columns_is_honest():
+    # excitation beyond the detector range and every line excluded: no
+    # emission column and no scatter column survives. The assignment must
+    # report that reason with every peak unassigned - this path used to
+    # raise a raw numpy ValueError ("need at least one array to
+    # concatenate") that leaked out of the endpoint as the error detail
+    from sgmcore.xrf import LINES
+
+    y = np.full(SDD_NUM_CHANNELS, 50.0)
+    y += 2e5 * PROFILE.line_shape(1500.0)   # in-range line: peaks still found
+    a = xp.assign_peaks(y, 25000.0, PROFILE, two_theta_deg=None,
+                        exclude_lines=tuple(LINES))
+    assert a.elements == [] and a.scatter == [] and a.fit is None
+    assert a.peaks, "the in-range bump should still be detected"
+    assert all(p.assigned == "" and p.role == "" for p in a.peaks)
+    assert len(a.unassigned) == len(a.peaks)
+    assert a.all_peaks_accounted
+    assert any("no emission line or scatter model" in n for n in a.notes)
+    j = xp.assignment_to_json(a, 25000.0)
+    assert j["n_peaks"] == len(a.peaks)
+    assert "need at least one array" not in str(j)
