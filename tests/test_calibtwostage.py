@@ -6,14 +6,14 @@ of the same sample must coincide under the correct calibrations); stage 2
 pins the one free global parameter - the overall energy scale - by matching
 the aligned shared features onto the tabulated lines. Synthetic only:
 
-- recovery from stored errors of tens of eV / a few % (the 416238/414192
-  failure mode that nearest-line assignment locks onto wrong lines for);
+- recovery from stored errors of tens of eV / a few % (the failure mode
+  that nearest-line assignment locks onto wrong lines for);
 - stage 1 alone leaves the global frame at the prior - stage 2 is what
   fixes it (coincidence is invariant under a global affine shift);
 - single-detector artifacts cannot drag the solution (no partner, zero
   coincidence score);
 - a thin component set that matches the lines exactly under a wild gain
-  jump is rejected (the 415689 lesson: only the plausibility band catches
+  jump is rejected (the sdd3 lesson: only the plausibility band catches
   it);
 - degenerate inputs return the prior untrusted and never raise.
 """
@@ -51,7 +51,7 @@ def _world():
 
 
 def test_two_stage_recovers_from_bad_priors():
-    """The 416238/414192 mode: stored offsets 10-30 eV off, gains a few %
+    """The stored-error mode: stored offsets 10-30 eV off, gains a few %
     off. Nearest-line assignment locks onto wrong lines and keeps the
     stored value; the two-stage registration must converge to the truth."""
     truth, dets = _world()
@@ -119,7 +119,7 @@ def test_single_detector_artifacts_do_not_move_result():
 
 
 def test_wild_gain_exact_match_is_rejected():
-    """The 415689 lesson: a thin component set can match the tabulated
+    """The sdd3 lesson: a thin component set can match the tabulated
     lines exactly under a +32 % gain jump. Stage 1's search window stops
     short of it and the plausibility band rejects what is left - never
     trusted."""

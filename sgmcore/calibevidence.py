@@ -14,8 +14,8 @@ Evidence sources (see the G0 findings, CALIBRATION_PLAN.md section 13):
   tabulated energies. A grid search over (gain, offset) per detector that
   maximises area-weighted cross-detector coincidence plus absolute line
   match is assignment-free: a stored calibration tens of eV off cannot lock
-  onto the wrong line the way nearest-line assignment does (G0: on scan
-  416238 the four detectors' O Ka converged to 524.4-525.2 eV from a 17 eV
+  onto the wrong line the way nearest-line assignment does (G0: on one scan
+  the four detectors' O Ka converged to 524.4-525.2 eV from a 17 eV
   stored spread).
 * :func:`elastic_ladder` - a soft constraint, not a gate. The elastic peak
   sits at the excitation energy exactly, so per-energy peak channels
@@ -93,14 +93,14 @@ MIN_ANCHORS_FIT = 2
 #: ... and trust needs this many: three anchors give one degree of
 #: over-determination - two exact point-matches exist for ANY (gain, offset)
 #: pair, so a two-anchor solution is evidence-free (prototype: a thin
-#: component set trusted a +32 % gain jump on 415689/sdd3)
+#: component set trusted a +32 % gain jump on prototype sdd3)
 MIN_ANCHORS_TRUSTED = 3
 #: physical plausibility band around the stored prior: a detector's gain does
 #: not jump tens of percent, so a converged hypothesis outside this gain
-#: band is a degenerate line-match, never trusted (prototype: 415689/sdd3 -
+#: band is a degenerate line-match, never trusted (prototype sdd3 -
 #: an exact match with a huge margin at +32 % gain, which only the band
 #: rejects). The offset band is wide on purpose: stored offsets are known to
-#: be tens of eV off (G0/416238), the search window is +-80 eV by design,
+#: be tens of eV off (G0), the search window is +-80 eV by design,
 #: and line aliases are handled by the absolute-anchor requirement, not here.
 SANITY_GAIN_FRAC = 0.15
 SANITY_OFFSET_EV = 100.0
@@ -628,7 +628,7 @@ def align(det_peaks, priors, *, coinc_tol: float = COINC_TOL_EV,
     re-registered without them, so heavy artifacts cannot create local
     optima either. No line identity is assumed anywhere, so a stored
     calibration tens of eV off cannot lock onto the wrong line the way
-    nearest-line assignment does (phase F's failure on 416238/414192).
+    nearest-line assignment does.
     Multi-resolution coordinate ascent, exactly as in :func:`consensus`.
 
     Coincidence alone is invariant under shifting *all four* calibrations

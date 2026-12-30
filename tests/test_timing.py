@@ -69,7 +69,7 @@ def test_stack_period_robust_to_pauses(tmp_path):
 def test_flat_map_total_from_name_prefix(tmp_path):
     day = tmp_path / "2026-11-29"
     day.mkdir()
-    d = day / "000107_hestia_map"
+    d = day / "000107_demo_map"
     d.mkdir()
     start = datetime(2026, 11, 29, 0, 1, 7).timestamp()
     _utime(d, start + 3638)          # last write 3638 s after the prefix

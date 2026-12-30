@@ -258,8 +258,8 @@ def test_batch_coverage_inline_gaps(db, tmp_path, monkeypatch):
 
 # ---------------- re-analysis must never downgrade a committed product -----
 # Regression (2026-12-15): analyze_scan's upsert overwrote status/meta/created_at
-# unconditionally, so the Dec-14 verdict re-run silently downgraded the committed
-# 410265 row to 'analyzed' (product file outlived its registry row; found during
+# unconditionally, so the Dec-14 verdict re-run silently downgraded a committed
+# row to 'analyzed' (product file outlived its registry row; found during
 # the id repair). _cache_analysis must keep commit provenance intact.
 
 def test_cache_analysis_keeps_committed(db):
@@ -455,11 +455,11 @@ def test_census_carries_bytes(db):
 # ---------------- standards catalog (Normalization page lists) ----------------
 
 def test_norm_project_idempotent_and_collapse():
-    assert normalization._norm_project("42G15188") == "prj42G15188"
-    assert normalization._norm_project("prj42G15188") == "prj42G15188"
+    assert normalization._norm_project("42G12345") == "prj42G12345"
+    assert normalization._norm_project("prj42G12345") == "prj42G12345"
     # a doubled prefix is a caller accident (a page that already has the
     # prefix prepending it again) - collapse, don't serve an empty view
-    assert normalization._norm_project("prjprj42G15188") == "prj42G15188"
+    assert normalization._norm_project("prjprj42G12345") == "prj42G12345"
 
 
 def test_scan_role_user_override_wins(db):

@@ -48,7 +48,7 @@ def test_broken_beamline_state_is_ignored():
 
 
 def test_scan_name_token():
-    r = scanmeta.extract_scan_meta({}, scan_name="HestiaBarleySection_map_650eV")
+    r = scanmeta.extract_scan_meta({}, scan_name="TestSection_map_650eV")
     assert r["excitation"] == 650.0
     assert r["excitation_source"] == "scan_name"
 

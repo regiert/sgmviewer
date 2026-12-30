@@ -171,7 +171,7 @@ def test_projects_dsq_union(client, data_root, tmp_path):
 
 # ---------------- PI-name search ----------------
 
-PI_PROJ = "prj42G15188"          # matches _PI_PRJ_RE (proposal 15188)
+PI_PROJ = "prj42G12345"          # matches _PI_PRJ_RE (synthetic proposal)
 
 
 @pytest.fixture
@@ -193,7 +193,7 @@ def test_projects_pi_name_search(monkeypatch, pi_catalogue, tmp_path):
     # fake it and search the landing box the way the page does
     monkeypatch.setattr(
         web, "_pi_names",
-        lambda: {"15188": "Smith, John A", "54321": "Doe, Jane B"})
+        lambda: {"12345": "Smith, John A", "54321": "Doe, Jane B"})
     saved = dict(web.STATE)
     try:
         web.STATE["db"] = db
@@ -238,7 +238,7 @@ def test_project_detail_carries_pi(monkeypatch, pi_catalogue):
         web.STATE["scope"] = access.Scope("staff", root)
         c = TestClient(web.app)
         monkeypatch.setattr(web, "_pi_names",
-                            lambda: {"15188": "Smith, John A"})
+                            lambda: {"12345": "Smith, John A"})
         d = c.get(f"/api/project/{PI_PROJ}").json()
         assert d["pi"] == "Smith, John A"
         # a project outside the portal crawl: empty string, not an error

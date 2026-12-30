@@ -17,7 +17,7 @@ Change-point rule (plan 4.5): a shift is declared only when
 more than :data:`DEVIATION_K` sigma *and* agree with each other. A single
 deviating scan is flagged instead - it still *receives* the epoch (counted
 in ``n_dev``) and never splits one: thin evidence cannot override a pooled
-answer (the 415689/sdd3 lesson, CALIBRATION_PLAN.md G2).
+answer (the sdd3 lesson, CALIBRATION_PLAN.md G2).
 
 Pooling uses inverse-variance weights with one Huber reweighting pass, so
 one bad-but-trusted scan cannot move the epoch much either.

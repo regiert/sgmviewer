@@ -198,7 +198,7 @@ def test_auto_decide_ok_state_applies_fit():
 
 
 def test_auto_decide_rejects_outlier_driven_fit():
-    # the sdd2-on-417372 signature: six fitted lines, only two agree with the
+    # the sdd2 stored-error signature: six fitted lines, only two agree with the
     # proposed calibration - the fit is mis-assigned-peak driven and must not
     # be applied even though it "exists"
     fit = _fit(10.08, -10.3,

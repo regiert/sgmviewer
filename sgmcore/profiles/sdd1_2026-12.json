@@ -25,6 +25,6 @@
   "icc_broad_ev": 1e-09,
   "icc_depth_um": 1e-09,
   "notes": {
-    "fit": "2026-12-08 prj41B15111 BSC_40_N_1_fe_l3l2_fine stack (dataset 410265); 17 windows 697-744.5 eV; 2E harmonic anchors; calibration+resolution only (stage-1; line-shape params left at 2026-11 values)"
+    "fit": "2026-12-08 Fe L3L2 fine stack (commissioning); 17 windows 697-744.5 eV; 2E harmonic anchors; calibration+resolution only (stage-1; line-shape params left at 2026-11 values)"
   }
 }

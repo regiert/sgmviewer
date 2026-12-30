@@ -38,7 +38,7 @@ def mon_web(tmp_path):
     _build(str(raw / "g2.nxs"), gen=2, n=60, nch=16)
     _build(str(raw / "g1.nxs"), gen=1, n=50, nch=16, deep_mons=True)
     # the real gen1/2 en axes carry encoder jitter (inversions are
-    # normal - scan 263954 has 42): a third file with the live encoder's
+    # normal - one scan had 42): a third file with the live encoder's
     # wobble guards the index-aligned division against np.interp's
     # sorted-grid assumption
     _build(str(raw / "jit.nxs"), gen=2, n=60, nch=16, jitter_en=True)
@@ -204,7 +204,7 @@ def test_xasnorm_mon_edge_step(mon_web):
 
 def test_xasnorm_mon_jittered_en_axis_divides_as_written(mon_web):
     """The real gen1/2 en axes carry encoder jitter - inversions are
-    normal (scan 263954 has 42). The monitor curve rides that very axis,
+    normal (one scan had 42). The monitor curve rides that very axis,
     so it must divide index-aligned and exactly as written: interpolating
     would mis-bracket the jittered grid and invent gaps (the bug that
     file exposed: 326 spurious nulls)."""

@@ -2,7 +2,7 @@
  {
   "epoch": "2026-10",
   "valid_from": "2026-10-30",
-  "dataset": "prj42G15188 raw/2026-10-30 (soil C/N K-edge)",
+  "dataset": "raw/2026-10-30 (soil C/N K-edge)",
   "conditions": {
    "sdd_distance_mm": 35,
    "sample_incidence_deg": 45,
@@ -73,7 +73,7 @@
  {
   "epoch": "2026-11",
   "valid_from": "2026-11-28",
-  "dataset": "prj42G15231 raw/2026-11-28 (barley/wheat XRF maps, 410-1320 eV)",
+  "dataset": "raw/2026-11-28 (cereal XRF maps, 410-1320 eV)",
   "conditions": {
    "sdd_distance_mm": 35,
    "sample_incidence_deg": 45,
@@ -195,13 +195,13 @@
  {
   "epoch": "2026-12",
   "valid_from": "2026-12-01",
-  "dataset": "prj41B15111 raw/2026-12-08 182145_BSC_40_N_1_fe_l3l2_fine_stack (410265)",
+  "dataset": "raw/2026-12-08 (Fe L3L2 fine stack, commissioning)",
   "conditions": {
    "sdd_distance_mm": 35,
    "sample_incidence_deg": 45,
    "i0_position": "downstream of V aperture, upstream of focusing optics",
    "dead_time_correction": "none (low-energy operation; fast channel too noisy)",
-   "fit": "re-derived from the 2026-12-08 Fe L-edge stack (dataset 410265, 264 energies 695-745 eV, 17 analysis windows). sdd1/2/4: calibration+resolution only (stage-2 line-shape params ran to bounds absorbing pedestal - not physical). sdd3: threshold_ch 15->23 (hardware cutoff at ch23, present since 2026-11) plus clean 2E/PUE1_O anchors. Validation vs 2026-11 on the same data: full-sum chi2/dof sdd1 75->1.9, sdd2 10.8->3.9, sdd3 201->6.6, sdd4 13.4->4.0; O-peak data/model 1.0 on all four; O-region extra component gone."
+   "fit": "re-derived from the 2026-12-08 Fe L-edge stack (264 energies 695-745 eV, 17 analysis windows). sdd1/2/4: calibration+resolution only (stage-2 line-shape params ran to bounds absorbing pedestal - not physical). sdd3: threshold_ch 15->23 (hardware cutoff at ch23, present since 2026-11) plus clean 2E/PUE1_O anchors. Validation vs 2026-11 on the same data: full-sum chi2/dof sdd1 75->1.9, sdd2 10.8->3.9, sdd3 201->6.6, sdd4 13.4->4.0; O-peak data/model 1.0 on all four; O-region extra component gone."
   },
   "fit_quality": {
    "sdd1": {

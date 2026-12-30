@@ -1,7 +1,7 @@
 """Unit tests for sgmcore.standards: edge inference and role guessing.
 
-Real names and windows come from prj42G15399 / prj42G15188 / prj40G14618
-(the scientist's test projects), so the tricky cases are the real ones.
+Fixture names are synthetic; the tricky token cases mirror real inventory
+naming, so the hard cases are the real ones.
 """
 
 from sgmcore import standards
@@ -27,7 +27,7 @@ def test_name_tokens_no_false_positives():
     assert standards.edge_from_name("095739_ZY-2-PWD_o_k_coarse_stack") == ["O K"]
     # "c" alone with no shell token, and non-element two-letter words
     assert standards.edge_from_name("230715_photo_diode_o_k_fine_stack") == ["O K"]
-    assert standards.edge_from_name("182145_BSC_40_N_1_fe_l3l2_fine_stack") == ["Fe L3L2"]
+    assert standards.edge_from_name("170101_Std_N_1_fe_l3l2_fine_stack") == ["Fe L3L2"]
 
 
 # ---------------- edges in window ----------------
@@ -82,7 +82,7 @@ def test_guess_ambiguous_window():
 
 
 def test_guess_no_information():
-    g = standards.guess_edge("182145_BSC_40_N_1_fe_l3l2_fine_stack", 2000, 2100)
+    g = standards.guess_edge("170101_Std_N_1_fe_l3l2_fine_stack", 2000, 2100)
     assert g["edge"] == "Fe L3L2" and g["confidence"] == "name"
     g2 = standards.guess_edge("random_sample_stack", 3000, 3100)
     assert g2["edge"] is None and g2["confidence"] == "none"

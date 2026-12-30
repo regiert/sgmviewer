@@ -51,7 +51,7 @@ def test_fundamental_excites_light_lines_only():
 
 
 def test_fe_scan_at_its_own_edge_is_not_greyed_out():
-    """The real case: scan 417372 is tuned to 706.6 eV, 0.2 eV under the
+    """The real case: the scan is tuned to 706.6 eV, 0.2 eV under the
     tabulated Fe L3 edge, and Fe is unambiguously present. A strict
     comparison would grey it out; the documented allowance must not."""
     ev = 706.6

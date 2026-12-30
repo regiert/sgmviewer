@@ -158,7 +158,7 @@ def test_sign_robust_to_travel_direction():
 
 
 def test_negative_lag():
-    """Hestia-like negative lag: estimated and corrected."""
+    """Negative lag: estimated and corrected."""
     nr = nc = 32
     row, col = _serp(nr, nc)
     T = _field(nr, nc, noise=0.01)

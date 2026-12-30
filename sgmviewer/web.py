@@ -4817,7 +4817,7 @@ def api_dataset_xasnorm(scan_id: int, method: str = "", source: str = "",
     # index-aligned with xas_e and divide exactly as written: no
     # interpolation. (The measured en axis carries encoder jitter -
     # inversions are normal - and np.interp's sorted-grid assumption
-    # would mis-bracket it and invent gaps; scan 263954 grew 326 of
+    # would mis-bracket it and invent gaps; one scan grew 326 of
     # them.) Any other source's curve lives on its own grid: linear
     # interpolation, on the energy-sorted copy so jitter there cannot
     # poison the brackets either.

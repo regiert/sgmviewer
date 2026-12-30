@@ -87,7 +87,7 @@ def _build(path, gen=2, n=100, nch=16, en_lo=520.0, en_hi=570.0,
             xp = -1.0 + col * (2.0 / (nx - 1)) + row * 0.001
             yp = -1.0 + row * (2.0 / (nx - 1))
             if yjit:
-                # the pass axis wobbles within each pass (scan 260463:
+                # the pass axis wobbles within each pass (one scan:
                 # ~2e-4 mm bulk around each pass value, occasional larger
                 # encoder excursions forming a tail past 5x the median,
                 # pass jumps ~2700x the bulk) - a spacing estimator that
@@ -849,7 +849,7 @@ def test_nxs_map_grid_fills_raster(tmp_path):
 
 
 def test_nxs_map_grid_jittered_pass_axis(tmp_path):
-    """Scan 260463's shape: the pass axis wobbles within each pass, so its
+    """A real wobbly-pass shape: the pass axis wobbles within each pass, so its
     positive consecutive gaps are mostly wobble (~1e-4) with rare pass
     jumps (~0.22). The spacing must come from the jumps, and the served
     grid must stay near the pass count - the wobble read as spacing
@@ -865,13 +865,13 @@ def test_nxs_map_grid_jittered_pass_axis(tmp_path):
 
 def test_native_steps_geometries():
     """The spacing estimator against the raster shapes the beamline has
-    produced: a serpentine scan axis with a jittering pass axis (scan
-    260463 reverses every pass, so ~half its gaps are negative - the sign
+    produced: a serpentine scan axis with a jittering pass axis (one
+    map reverses every pass, so ~half its gaps are negative - the sign
     fractions cannot tell the axes apart, magnitudes can), exact pass
-    repeats with a drifting scan axis (scan 257992), column-major order,
+    repeats with a drifting scan axis (another), column-major order,
     and a single row."""
     rng = np.random.default_rng(7)
-    # 260463-like: serpentine scan axis + wobbling pass axis
+    # wobbling-pass case: serpentine scan axis + wobbling pass axis
     nx, ny = 40, 12
     xs, ys = [], []
     for r in range(ny):
@@ -883,7 +883,7 @@ def test_native_steps_geometries():
             ys.append(r * 0.5 + rng.uniform(-2e-4, 2e-4))
     sx, sy = viewer._native_steps(np.array(xs), np.array(ys))
     assert abs(sx - 0.1) < 0.005 and abs(sy - 0.5) < 0.01
-    # 257992-like: exact pass repeats, drifting scan axis
+    # drifting-axis case: exact pass repeats, drifting scan axis
     nx, ny = 30, 6
     xs, ys = [], []
     for r in range(ny):

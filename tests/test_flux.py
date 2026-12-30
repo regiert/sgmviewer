@@ -76,7 +76,7 @@ def test_positive_feature_unknown_element_is_unverified():
 
 
 def test_scan_start_settling_is_unverified():
-    # Scan 409779: the first few energies sit below the plateau before the
+    # Settling scan: the first few energies sit below the plateau before the
     # monitor stabilises; the edge of the trace fakes a positive "peak".
     # Not a peak -> unverified, not contaminated.
     e = np.linspace(1300, 1380, 81)
@@ -96,7 +96,7 @@ def test_short_trace_unverified():
 
 
 def test_edge_step_is_contaminated():
-    # Scan 409781: mesh contamination shows up as a STEP at the edge, not a
+    # Step case: mesh contamination shows up as a STEP at the edge, not a
     # bump - flat baseline below 284 eV, then the drain current jumps ~10x
     # and stays there. The median baseline of the bump detector slides up
     # with the step and leaves almost no residual, so the before/after level
@@ -153,7 +153,7 @@ def test_classify_scan():
     assert flux.classify_scan(_FakeScan("143504_photodiode_f_k_wsu_stack")) == "pd"
     assert flux.classify_scan(_FakeScan("185109_Carbon tape_o_k_fine_stack")) == "carbon_tape"
     assert flux.classify_scan(_FakeScan("003208_Blank Carbon Tape_o_k_fine_stack")) == "carbon_tape"
-    assert flux.classify_scan(_FakeScan("182145_BSC_40_N_1_fe_l3l2_fine_stack")) is None
+    assert flux.classify_scan(_FakeScan("170101_Std_N_1_fe_l3l2_fine_stack")) is None
     # "PWD" is a sample id, not the PD monitor
     assert flux.classify_scan(_FakeScan("095739_ZY-2-PWD_o_k_coarse_stack")) is None
 
@@ -161,7 +161,7 @@ def test_classify_scan():
 def test_classify_scan_bn_underscore_tokens():
     # Regression (2026-12-15): "\bBN\b" never matched "_BN_" because "_" is a
     # word char, so ~80 BN references across Jan-Dec 2026 went unclassified.
-    # Real names from the inventory:
+    # Token-rule cases (synthetic names):
     assert flux.classify_scan(_FakeScan("033759_BN_c_k_fine_stack")) == "bn"
     assert flux.classify_scan(_FakeScan("163912_BN")) == "bn"                 # bare token, end of name
     assert flux.classify_scan(_FakeScan("171514_BN_stack")) == "bn"
@@ -174,7 +174,7 @@ def test_classify_scan_bn_underscore_tokens():
     # flanked by letters, so the token rule must exclude it.
     assert flux.classify_scan(_FakeScan("054958_plate7_CBNC_n_k_fine_bigstep_stack")) is None
     # a lone "B" or "N" in a sample id is still not BN
-    assert flux.classify_scan(_FakeScan("182145_BSC_40_N_1_fe_l3l2_fine_stack")) is None
+    assert flux.classify_scan(_FakeScan("170101_Std_N_1_fe_l3l2_fine_stack")) is None
 
 
 def test_find_and_pair_references():

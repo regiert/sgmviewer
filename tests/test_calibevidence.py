@@ -2,7 +2,7 @@
 
 Synthetic, no real data. Covers: elastic ladder recovery (full span and
 the offset-only fine-stack case), fixed-line persistence, consensus
-convergence from a badly-wrong prior (the G0 416238 failure mode), the
+convergence from a badly-wrong prior (the G0 failure mode), the
 G0 grid-edge runaway guard, degenerate inputs, and the Bayesian
 combination in ``estimate``.
 """
@@ -86,7 +86,7 @@ def test_fixed_lines_persistence():
 
 
 def test_consensus_converges_from_bad_prior():
-    """G0 416238 case: stored calibrations 10-30 eV off, O Ka is the
+    """G0 bad-prior case: stored calibrations 10-30 eV off, O Ka is the
     strongest anchor - every detector must converge to the true lines."""
     truth = {}
     dets = {}
@@ -100,7 +100,7 @@ def test_consensus_converges_from_bad_prior():
     # the prior gain stays within the +-15 % plausibility band (real stored
     # gains are a few percent off; the sanity band deliberately refuses to
     # "correct" more than that - see test_consensus_sanity_band_*); the
-    # offset error (tens of eV, like 416238) is what the search must fix
+    # offset error (tens of eV, like the G0 case) is what the search must fix
     res = ce.consensus(dets, priors, lines=LINES)
     for d in dets:
         g, o = res[d]["gain"], res[d]["offset"]
@@ -182,7 +182,7 @@ def test_estimate_offset_only_ladder():
 # ---------------------------------------------------------------------------
 
 def test_consensus_sanity_band_rejects_degenerate_far_match():
-    """415689/sdd3: a thin component set can match tabulated lines EXACTLY
+    """Prototype sdd3: a thin component set can match tabulated lines EXACTLY
     under a calibration far outside any physical drift. The exact match
     gives a huge margin and passes every other guard - only the plausibility
     band (gain +/-15 % of the stored prior) rejects it."""

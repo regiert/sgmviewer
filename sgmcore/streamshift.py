@@ -4,8 +4,8 @@ The stage rasters a map in serpentine order (row 0 left-to-right, row 1
 right-to-left, ...).  Acquisition timing makes the recorded count stream lag
 the true stage trajectory by a constant number of samples K: the count
 recorded at stream index j was emitted when the stage sat at position
-p[j - K].  The lag is measured, never assumed - YAG_HR 414960 gives
-K = +3.75 samples, Hestia 414192 gives K = -1.125, so sign and magnitude
+p[j - K].  The lag is measured, never assumed - one YAG_HR map gave
+K = +3.75 samples, another gave K = -1.125, so sign and magnitude
 are scan-specific.
 
 Correction
@@ -48,8 +48,8 @@ from __future__ import annotations
 
 import numpy as np
 
-DEFAULT_RANGE = 12.0   # pairwise shift search range (cols); 414960
-                       # measures ~7.5 (= 2K), 407125 ~4.3
+DEFAULT_RANGE = 12.0   # pairwise shift search range (cols); measured
+                       # stacks peak at ~7.5 (= 2K) / ~4.3
 DEFAULT_STEP = 0.125   # sub-pixel resolution of the trial-shift grid
 MIN_ROW_PAIRS = 8      # below this a raster is too sparse to measure
 MIN_SERP_FRAC = 0.9    # share of rows with a determinable direction

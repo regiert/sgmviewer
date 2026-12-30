@@ -25,6 +25,6 @@
   "icc_broad_ev": 1e-09,
   "icc_depth_um": 1e-09,
   "notes": {
-    "fit": "2026-12-08 prj41B15111 BSC_40_N_1_fe_l3l2_fine stack (dataset 410265); 17 windows 697-744.5 eV; clean anchors (2E harmonics + PUE1_O); threshold_ch 15->23 (hardware cutoff: ch<23 zero, flux-proportional pedestal from ch23; also present in 2026-11 data); low_shift/low_width freed in fit; full-sum chi2/dof 201->6.6, C_Ka/N_Ka no longer forced to zero"
+    "fit": "2026-12-08 Fe L3L2 fine stack (commissioning); 17 windows 697-744.5 eV; clean anchors (2E harmonics + PUE1_O); threshold_ch 15->23 (hardware cutoff: ch<23 zero, flux-proportional pedestal from ch23; also present in 2026-11 data); low_shift/low_width freed in fit; full-sum chi2/dof 201->6.6, C_Ka/N_Ka no longer forced to zero"
   }
 }

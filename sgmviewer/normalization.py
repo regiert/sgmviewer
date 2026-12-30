@@ -299,7 +299,7 @@ def _cache_analysis(con, scan_id: int, verdict_state: str, meta: dict) -> None:
     Re-analysis must never downgrade a committed product: it refreshes the
     verdict column, but a row that is 'committed' keeps its status, meta and
     created_at (commit provenance). The 2026-12-14 verdict re-run silently
-    rewrote the committed 410265 row to 'analyzed' this way; found during
+    rewrote a committed row to 'analyzed' this way; found during
     the 2026-12-15 id repair, when the product file outlived its row.
     """
     prev = con.execute("SELECT status FROM normalization WHERE scan_id = ?",

@@ -31,7 +31,7 @@ ALGO_VERSION = "h2-2"
 #: quiet for 30 minutes before a scan counts as settled).
 STILL_ARRIVING_QUIET_SECONDS = 1800.0
 
-# --- Tier 1 thresholds (provisional; calibrate on prj40G14650, H2) --------
+# --- Tier 1 thresholds (provisional; calibrate on commissioning data, H2) -
 
 #: an I0 trace that falls below this fraction of its median and *stays*
 #: down is a beam dump / flux collapse: the signal goes from normal to

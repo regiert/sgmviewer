@@ -70,7 +70,7 @@ def test_set_datadir_hint_counts_data_in_the_directory_itself(env, tmp_path):
     # (as the root project), not just raw/-shaped project dirs
     c, _, _, _ = env
     loose = tmp_path / "loose"
-    sd = loose / "180910_A3_stack"
+    sd = loose / "170101_A3_stack"
     (sd / "800_00eV").mkdir(parents=True)
     (sd / "2026-01-13_181401_stack_data.h5").write_text("x")
     r = c.post("/api/datadir", json={"path": str(loose), "scan": False})
@@ -83,7 +83,7 @@ def test_set_datadir_hint_mixed_projects_and_loose(env, tmp_path):
     # top-level data: all are found, matching what the rescan will catalogue
     c, _, _, download = env
     dl = tmp_path / "download"
-    sd = dl / "180910_A3_stack"
+    sd = dl / "170101_A3_stack"
     sd.mkdir()
     (sd / "2026-01-13_181401_stack_data.h5").write_text("x")
     gp = dl / "field_notes" / "2026-02-02" / "101010_y_map"

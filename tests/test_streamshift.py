@@ -2,7 +2,7 @@
 
 The stage rasters a map in serpentine order and acquisition timing makes
 the recorded count stream lag the true stage trajectory by a constant
-number of samples K per scan (414960: K = +3.75, 414192: K = -1.125 - even
+number of samples K per scan (one map: K = +3.75, another: K = -1.125 - even
 the sign differs). The correction resamples each detector's per-point value
 stream before binning: corr[m] = z[m + K] (integer) or the lerp blend
 (fractional, a request-time option). These tests pin the viewer-side
@@ -146,7 +146,7 @@ def _clean_caches():
 # --------------------------------------------------------------------------- #
 
 def test_estimate_recovers_positive_lag(tmp_path, monkeypatch):
-    # 414960-like: recordings lag the trajectory by K = +4 samples; the
+    # positive-lag case: recordings lag the trajectory by K = +4 samples; the
     # zigzag is 2K = 8 cols, inside the +-12 search range
     info = _stack(tmp_path, monkeypatch, lag=4.0)
     est = viewer.estimate_stream_shift(info, det="sdd3")
@@ -163,7 +163,7 @@ def test_estimate_recovers_positive_lag(tmp_path, monkeypatch):
 
 
 def test_estimate_recovers_negative_lag(tmp_path, monkeypatch):
-    # 414192-like: the lag (and the measured zigzag) flips sign
+    # negative-lag case: the lag (and the measured zigzag) flips sign
     info = _stack(tmp_path, monkeypatch, lag=-1.0)
     est = viewer.estimate_stream_shift(info, det="sdd3")
     assert est["applied"] and est["serpentine"]

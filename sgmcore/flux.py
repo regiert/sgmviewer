@@ -25,7 +25,7 @@ from . import config, loader
 # contaminated state). Positive I0 structure at one of these edges means
 # "contaminated"; positive structure elsewhere means "unverified" (a scan
 # artifact or an unrecognised contaminant - a person decides). (Scientist,
-# 2026-12, refined after scan 409779.)
+# 2026-12, refined after a flux-reference scan.)
 CONTAMINANT_EDGES = {"C_K": 284.0, "O_K": 543.0}
 
 # Fuzzy name patterns for the non-inline reference measurements. No naming
@@ -300,7 +300,7 @@ def _edge_step_features(energies: np.ndarray, amps: np.ndarray,
     Contamination on the mesh shows up as a *step*, not a bump: above the
     edge the contaminant's TEY adds to the drain current and stays high.
     The local median baseline used for bump detection slides up with the
-    step, so a step leaves almost no residual - scan 409781's 10x C-K step
+    step, so a step leaves almost no residual - one scan's 10x C-K step
     was read "good" by the run detector alone. So every in-range edge also
     gets a before/after level comparison: post-edge median above pre-edge
     median by more than thr, with the rise sustained (at least 60% of the
@@ -355,7 +355,7 @@ def i0_verdict(trace: I0Trace, *, contaminants: dict[str, float] | None = None,
     structure is a real flux decrease (beamline optics absorption) that the
     mesh legitimately tracks: valid, reported but tolerated.
 
-    Verdict rules (scientist, 2026-12-14, after scan 409779):
+    Verdict rules (scientist, 2026-12-14, after a flux-reference scan):
     positive structure at a *known* contaminant edge -> "contaminated";
     positive structure at an unknown energy -> "unverified" (often a
     scan-start settling artifact, or an unrecognised contaminant - only a
@@ -393,8 +393,8 @@ def i0_verdict(trace: I0Trace, *, contaminants: dict[str, float] | None = None,
         # Positive structure away from any known contaminant edge is not proof
         # of contamination - it is often a scan-start settling artifact (the
         # first energies sit below the plateau before the monitor stabilises,
-        # e.g. scan 409779) or an unrecognised contaminant. Only a person can
-        # tell, so the verdict is "unverified", never "contaminated".
+        # e.g. a flux-reference scan) or an unrecognised contaminant. Only a
+        # person can tell, so the verdict is "unverified", never "contaminated".
         why = "; ".join(
             f"near {f.ev_center:.1f} eV (+{f.amplitude * 100:.1f}%, {f.sigma:.0f} sigma)"
             for f in pos_unknown)

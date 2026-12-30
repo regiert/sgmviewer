@@ -1050,7 +1050,7 @@ def _bin_xy(xa: np.ndarray, ya: np.ndarray, x0: float, dx: float,
     ulp at a 15 mm coordinate is ~1e-6 mm).  Without the nudge a row
     sitting one ulp *below* its edge floors into the bin above the one
     meant to hold it, emptying that bin - the full-width black stripes
-    seen on survey maps (scan 412313: rows 4/8/12/16) and the dotted cmesh
+    seen on survey maps (rows 4/8/12/16 of one map) and the dotted cmesh
     maps of GEN12_PLAN G2.  The nudge is ~4 orders of magnitude below the
     point spacing (one cell) and ~10 nm of travel, so it only resolves the
     exactly-on-the-edge case: an edge belongs to the bin that starts there.
@@ -1067,7 +1067,7 @@ def _bin_xy(xa: np.ndarray, ya: np.ndarray, x0: float, dx: float,
 def _pass_step(pos: np.ndarray) -> float | None:
     """Pass-to-pass spacing from the positive consecutive gaps of the pass
     axis.  A jittering positioner buries the jumps under a bulk of within-
-    pass wobble (scan 260463: wobble ~1.4e-4 mm with a tail past 1e-3 vs
+    pass wobble (one scan: wobble ~1.4e-4 mm with a tail past 1e-3 vs
     jumps ~0.4 mm), so peel the bulk off iteratively: keep the gaps above
     5x the median of the previous selection until fewer than two survive,
     and take the median of the last selection that still held two or more
@@ -1114,9 +1114,9 @@ def _native_steps(x: np.ndarray, y: np.ndarray
     The scan axis advances by ~one spacing at every point, so its median
     |gap| is the spacing; the pass axis repeats within a pass, so its
     median |gap| is encoder wobble (~0).  Roles come from that magnitude,
-    not from sign fractions: a serpentine raster (scan 260463 reverses
+    not from sign fractions: a serpentine raster (one map reverses
     every pass) has ~half its scan-axis gaps negative, exactly like a
-    jittery pass axis - and rasters are not square anyway (scan 257992:
+    jittery pass axis - and rasters are not square anyway (another scan:
     0.11 mm along the scan axis vs 0.53 mm across it).  Scan-axis spacing:
     the median positive gap (serpentine reversals and row resets are
     negative or rare).  Pass-axis spacing: the jumps peeled out of the
@@ -2396,7 +2396,7 @@ def _nxs_grid(xp: np.ndarray, yp: np.ndarray, z: np.ndarray, bins: int,
     not the signal - a genuinely sparse sample (a small disc in a large
     scan area) stays sparse at any resolution. A striped axis is coarsened
     alone (row holes localize to the y-binning, column holes to the
-    x-binning), keeping the resolution of the healthy axis - scan 260463's
+    x-binning), keeping the resolution of the healthy axis - one map's
     passes are irregularly spaced, so its native grid striped in y only,
     and coarsening y alone keeps all 78 x columns at native spacing.
     A density violation coarsens both. The step never goes below the
@@ -3660,7 +3660,7 @@ def _xas_assemble(info, base, x, y, n_pts, cal, per_det_ch, xrf_roi, bins,
 # the recorded count stream lag the true stage trajectory by a constant
 # number of samples K per scan: the count recorded at stream index j was
 # emitted while the stage sat at position p[j - K].  K is measured from the
-# data and is scan- and detector-specific (414960: K = +3.75, 414192:
+# data and is scan- and detector-specific (one map: K = +3.75, another:
 # K = -1.125 - even the sign differs). estimate_stream_shift measures it by
 # pooling the pairwise row-shift landscapes of the scan's energies (pure
 # logic in sgmcore.streamshift: s_j = -2 K sign_j, so
@@ -3671,7 +3671,7 @@ def _xas_assemble(info, base, x, y, n_pts, cal, per_det_ch, xrf_roi, bins,
 # not move; the head/tail cells the lag uncovers stay empty.
 #
 # The search range must cover the largest zigzag the beamline produces:
-# 414960's is ~7.5 cols (= 2K), a 6-col range clipped it. Estimates that
+# one map's is ~7.5 cols (= 2K); a 6-col range clipped it. Estimates that
 # pin to the range edge are refused rather than applied as a clipped lower
 # bound, and a large per-energy lag spread (the one-lag-per-scan check) is
 # reported for diagnosis.
@@ -4003,7 +4003,7 @@ def get_single_map(info: ScanInfo, det: str, ev: float | None = None,
 #   q_d - fluorescence collection weights from the direct N-edge stack
 #     measurement (EMPIRICAL_FLUORESCENCE_WEIGHTS 2026-10, rel. sdd1):
 #     with these, all four detectors agree on the fluorescence scale to
-#     ~14% on 407125 (the joint C-edge-fit q values do not - they were
+#     ~14% on the measured stack (the joint C-edge-fit q values do not - they were
 #     fitted on scatter-dominated windows, not fluorescence).
 #   r_d - scatter response from the joint four-detector C-edge fit
 #     (JOINT_FIT_WEIGHTS 2026-10, rel. sdd4); used for the scatter view
@@ -4447,7 +4447,7 @@ def get_mcc_map(info: ScanInfo, ch: int, map_roi: tuple | None = None,
 # Line set matching sgmxrf.analysis.CEREAL_LINES plus the pile-up model;
 # duplicated here so sgmviewer stays standalone (sgmcore-only imports).
 # V_La/Cr_La deliberately excluded: at ~11 eV/ch they straddle O Ka and the
-# unconstrained amplitudes cancel (measured on 407125 HestiaBarleySection).
+# unconstrained amplitudes cancel (measured on a commissioning cereal stack).
 FIT_LINES = ["C_Ka", "N_Ka", "O_Ka", "Mn_La", "Fe_La", "Ni_La", "Cu_La", "Zn_La",
              "Ca_La", "Na_Ka", "Mg_Ka", "Al_Ka", "Si_Ka", "P_Ka", "S_Ka"]
 
@@ -4568,12 +4568,12 @@ GUESS_MAX_ENERGIES = 16  # stack energy budget (evenly spaced sample)
 #: report shows weak peaks too - they are labelled, not forced into a fit
 PEAK_MIN_SIGMA = 4.0
 
-# V_La/Cr_La straddle O_Ka at this detector's energy resolution (measured on
-# 407125: a full-library NNLS moves the whole ~38M-count O_Ka amplitude onto
+# V_La/Cr_La straddle O_Ka at this detector's energy resolution (measured:
+# a full-library NNLS moves the whole ~38M-count O_Ka amplitude onto
 # V_La, and O_Ka then reads as absent). They stay in the fit-configuration
 # catalog for manual selection, but the automatic guess never proposes them
 # and - just as important - never *fits* them: a degenerate column left in
-# the model steals O_Ka's significance (measured on 410265 sdd1: O_Ka amp
+# the model steals O_Ka's significance (measured on sdd1: O_Ka amp
 # drops to 0 with V_La at 110K in the library).
 GUESS_EXCLUDE = ("V_La", "Cr_La")
 
@@ -4920,7 +4920,7 @@ def calibration_evidence(info, ev=None):
     ``profile.channel_of(line)``, the channel the *stored* calibration
     predicts for that line, so a detector stored tens of eV off was
     invisible to it: its components always landed back on the tabulated
-    energies under the wrong prior (the 416238/414192 failure mode the
+    energies under the wrong prior (the stored-error failure mode the
     two-stage :func:`~sgmcore.calibevidence.align` exists to recover). Raw
     peaks sit at the true positions, so stage 1 can pull a bad detector
     back into coincidence. Artifact robustness no longer needs the NNLS
@@ -5003,7 +5003,7 @@ def _annotate_with_evidence(decisions, evidence, report):
 
     What the annotation adds: ``source`` drives the dot (applied => "own",
     ok; kept => "stored", unverified/suspect - never "ok" for an unverified
-    value, the 416238 fix), and the posterior sigmas ride along for
+    value, the G0 fix), and the posterior sigmas ride along for
     display. The raw evidence stays in the determination payload.
     """
     for det, d in decisions.items():
@@ -6596,7 +6596,7 @@ def get_fit_spectrum(info, det="sdd3", ev=None, lines=None, map_roi=None,
         # PU_* fixed-energy sum peaks + PUE<k>_<C|O> excitation-dependent
         # elastic pile-up columns (see the per-energy fit path); on a stack's
         # summed spectrum the PUE columns sit at the mean excitation - the
-        # energy spread across the stack (~±25 eV for 410265) is small versus
+        # energy spread across the stack (~±25 eV on a measured stack) is small versus
         # the ~130 eV pile-up widths, so one column per name suffices
         model_lines += list(PILEUP_LINES.keys()) + list(ELASTIC_PILEUP)
     spec = np.asarray(res["spec"], dtype=np.float64)

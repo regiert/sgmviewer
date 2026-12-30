@@ -328,7 +328,7 @@ def test_genuine_dump_in_a_dark_scan_still_collapses():
     # three dark energies ...
     for d in s["dirs"][:3]:
         d["i0_trace"] = [-0.5] * 16 + [1.0] * 16
-    # ... and one that carried real flux then dumped (the 416127 signature):
+    # ... and one that carried real flux then dumped (the observed signature):
     # the dark-scan handling must not mask a real beam dump
     s["dirs"][3]["i0_trace"] = [7.2] * 20 + [-0.001] * 12
     r = health.assess(s)
