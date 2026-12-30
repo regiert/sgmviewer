@@ -40,6 +40,20 @@
   .toolbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
              margin-bottom: 10px; font-size: 13px; }
   .toolbar label { color: var(--dim); }
+  /* map toolbar group boxes: the one-line controls gathered into labelled
+     segments (colour | shift | selection) - a bordered panel per group with
+     a small uppercase legend tab, wrapping as whole boxes on narrow columns */
+  .grpRow { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: stretch;
+            margin-bottom: 10px; font-size: 13px; }
+  .grpbox { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center;
+            border: 1px solid var(--line); border-radius: 8px;
+            background: var(--panel2); padding: 6px 10px; }
+  .grpbox > .grpLabel { font-size: 10px; color: var(--dim); text-transform: uppercase;
+            letter-spacing: .05em; white-space: nowrap; align-self: stretch;
+            display: flex; align-items: center; border-right: 1px solid var(--line);
+            padding-right: 9px; margin-right: 1px; }
+  .grpbox label { color: var(--dim); display: inline-flex; align-items: center;
+                  gap: 5px; }
   button.on { background: var(--acc); color: #08111d; border-color: var(--acc); }
   /* XRF mode buttons (ROI | FIT | RGB): large, clearly separated, and
      exactly one is active at a time (the mode buttons never carry the
@@ -212,56 +226,66 @@
           <option value="normmax">Norm Max</option>
         </select>
       </span>
-      <label>colormap</label>
-      <select id="cmapSel">
-        <option value="viridis" selected>viridis</option>
-        <option value="inferno">inferno</option>
-        <option value="plasma">plasma</option>
-        <option value="turbo">turbo</option>
-        <option value="gray">gray</option>
-      </select>
-      <label><input type="checkbox" id="logChk"> log</label>
-      <label><input type="checkbox" id="invChk"> invert</label>
-      <label title="correct the serpentine acquisition stream lag: recorded counts are resampled back to the stage positions they were emitted at (one measured lag per scan and detector). On by default.">
-        <input type="checkbox" id="shiftChk" checked> shift</label>
-      <label title="blend the two recordings bounding each position instead of taking the nearest one (fractional stream lag). On by default.">
-        <input type="checkbox" id="fracChk" checked> frac</label>
-      <span id="shiftNudge" class="row" style="gap:3px;align-items:center;margin-left:2px"
-            title="fine-tune the shift correction: nudge the resample by ±0.25 stream samples (double-click the value to reset; the measured lag is kept, only the resample moves)">
-        <button id="shiftL" title="nudge the correction left (−0.25 stream samples)">◀</button>
-        <span id="shiftOffVal" style="min-width:46px;text-align:center"
-              title="user offset added to the measured lag (stream samples); double-click to reset">±0.00</span>
-        <button id="shiftR" title="nudge the correction right (+0.25 stream samples)">▶</button>
-      </span>
-      <span id="slipNudge" class="row" style="gap:3px;align-items:center;margin-left:2px"
-            title="slip (drift) term: the stage can slip during the scan, so the correction ramps the nudge across the image height - +slp/2 at the bottom edge, -slp/2 at the top, around the nudged lag at the middle. slp is the full bottom-vs-top difference in mm of stage travel (double-click the value to reset; the measured lag is kept)">
-        <button id="slipL" title="slip the correction: +0.01 mm at the bottom edge, -0.01 at the top">◀</button>
-        <span id="slipVal" style="min-width:52px;text-align:center"
-              title="slip/drift term (mm of stage travel: the full bottom-vs-top nudge difference, ramped across the image height); double-click to reset">±0.000</span>
-        <button id="slipR" title="slip the correction the other way (∓0.01 mm)">▶</button>
-        <button id="slipUse" style="display:none;margin-left:3px"
-                title="">use hint</button>
-      </span>
-      <label id="blLbl" style="margin-left:6px"
-             title="electronic baseline: the mean of the lowest N detector channels is each spectrum's baseline, subtracted from every higher channel (N channels; 0 = off). Applies to the ROI-summed views; line fits keep raw counts.">
-        baseline
-        <input type="number" id="blTxt" min="0" max="64" step="1" value="0"
-               style="width:48px"> ch</label>
-      <button id="fitBtn" title="reset pan/zoom">fit</button>
+      <button id="fitBtn" title="reset pan/zoom" style="margin-left:auto">fit</button>
       <button id="expMapPng" title="download the map as a PNG image"
-              style="margin-left:auto">PNG</button>
+              >PNG</button>
     </div>
 
-    <div class="toolbar" id="regRow">
-      <label>map ROI x0,x1,y0,y1</label>
-      <input type="text" id="mroiTxt" placeholder="e.g. 6.5,7.5,3.0,4.5"
-             style="width:150px">
-      <button id="mroiApply">apply</button>
-      <button id="mroiClear">all</button>
-      <button id="regionBtn" style="margin-left:10px"
-              title="rectangle selection: drag on the map; the XRF spectrum and XAS use only that region (the rest of the map is dimmed)">region</button>
-      <button id="lassoBtn"
-              title="lasso selection: draw a freehand region on the map; the XRF spectrum and XAS use only that region (the rest of the map is dimmed)">lasso</button>
+    <!-- the display / correction / region controls, one group box each -->
+    <div class="grpRow">
+      <div class="grpbox" id="colourGrp">
+        <span class="grpLabel">colour</span>
+        <label>colormap</label>
+        <select id="cmapSel">
+          <option value="viridis" selected>viridis</option>
+          <option value="inferno">inferno</option>
+          <option value="plasma">plasma</option>
+          <option value="turbo">turbo</option>
+          <option value="gray">gray</option>
+        </select>
+        <label><input type="checkbox" id="logChk"> log</label>
+        <label><input type="checkbox" id="invChk"> invert</label>
+      </div>
+      <div class="grpbox" id="shiftGrp">
+        <span class="grpLabel">shift</span>
+        <label title="correct the serpentine acquisition stream lag: recorded counts are resampled back to the stage positions they were emitted at (one measured lag per scan and detector). On by default.">
+          <input type="checkbox" id="shiftChk" checked> shift</label>
+        <label title="blend the two recordings bounding each position instead of taking the nearest one (fractional stream lag). On by default.">
+          <input type="checkbox" id="fracChk" checked> frac</label>
+        <span id="shiftNudge" class="row" style="gap:3px;align-items:center"
+              title="fine-tune the shift correction: nudge the resample by ±0.25 stream samples (double-click the value to reset; the measured lag is kept, only the resample moves)">
+          <button id="shiftL" title="nudge the correction left (−0.25 stream samples)">◀</button>
+          <span id="shiftOffVal" style="min-width:46px;text-align:center"
+                title="user offset added to the measured lag (stream samples); double-click to reset">±0.00</span>
+          <button id="shiftR" title="nudge the correction right (+0.25 stream samples)">▶</button>
+        </span>
+        <span id="slipNudge" class="row" style="gap:3px;align-items:center"
+              title="slip (drift) term: the stage can slip during the scan, so the correction ramps the nudge across the image height - +slp/2 at the bottom edge, -slp/2 at the top, around the nudged lag at the middle. slp is the full bottom-vs-top difference in mm of stage travel (double-click the value to reset; the measured lag is kept)">
+          <button id="slipL" title="slip the correction: +0.01 mm at the bottom edge, -0.01 at the top">◀</button>
+          <span id="slipVal" style="min-width:52px;text-align:center"
+                title="slip/drift term (mm of stage travel: the full bottom-vs-top nudge difference, ramped across the image height); double-click to reset">±0.000</span>
+          <button id="slipR" title="slip the correction the other way (∓0.01 mm)">▶</button>
+          <button id="slipUse" style="display:none;margin-left:3px"
+                  title="">use hint</button>
+        </span>
+        <label id="blLbl"
+               title="electronic baseline: the mean of the lowest N detector channels is each spectrum's baseline, subtracted from every higher channel (N channels; 0 = off). Applies to the ROI-summed views; line fits keep raw counts.">
+          baseline
+          <input type="number" id="blTxt" min="0" max="64" step="1" value="0"
+                 style="width:48px"> ch</label>
+      </div>
+      <div class="grpbox" id="regRow">
+        <span class="grpLabel">selection</span>
+        <label>ROI x0,x1,y0,y1</label>
+        <input type="text" id="mroiTxt" placeholder="e.g. 6.5,7.5,3.0,4.5"
+               style="width:150px">
+        <button id="mroiApply">apply</button>
+        <button id="mroiClear">all</button>
+        <button id="regionBtn"
+                title="rectangle selection: drag on the map; the XRF spectrum and XAS use only that region (the rest of the map is dimmed)">region</button>
+        <button id="lassoBtn"
+                title="lasso selection: draw a freehand region on the map; the XRF spectrum and XAS use only that region (the rest of the map is dimmed)">lasso</button>
+      </div>
     </div>
 
     <div class="toolbar" id="evRow" style="display:none">
