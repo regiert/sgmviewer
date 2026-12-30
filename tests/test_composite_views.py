@@ -11,8 +11,9 @@ import numpy as np
 import pytest
 
 from sgmviewer.viewer import (
-    COMPOSITE_VIEWS, ScanInfo, UnsupportedScan, _window_energies,
-    combine_view_grids, get_mcc_map,
+    COMPOSITE_VIEWS, ScanInfo, UnsupportedScan, _combine_amp_grids,
+    _shared_grid_geometry, _window_energies, combine_view_grids,
+    get_mcc_map, make_grid,
 )
 
 
@@ -91,6 +92,71 @@ def test_bad_view_raises():
         combine_view_grids([_g([[1.0]])], "scatter")
     with pytest.raises(UnsupportedScan):
         combine_view_grids([], "sum")
+
+
+def test_mismatched_shapes_raise_honest_error():
+    # an interrupted scan can leave detector rasters of different sizes;
+    # the combination must refuse with a named reason, not a numpy
+    # broadcast/stack message
+    with pytest.raises(UnsupportedScan, match="disagree"):
+        combine_view_grids([_g([[1.0, 2.0]]), _g([[1.0], [2.0]])], "sum")
+    with pytest.raises(UnsupportedScan, match="disagree"):
+        _combine_amp_grids([_g([[1.0, 2.0]]), _g([[1.0], [2.0]])],
+                           [1.0, 1.0])
+
+
+# --------------------------------------------------------------------------- #
+# shared grid geometry: composites of unequal-length detector streams
+# --------------------------------------------------------------------------- #
+
+def test_shared_geometry_covers_all_coordinate_points():
+    x = np.asarray([0.0, 1.0, 0.0, np.nan])
+    y = np.asarray([0.0, 0.0, 1.0, 1.0])
+    geo = _shared_grid_geometry(x, y, 64)
+    assert geo is not None
+    extent, nx, ny = geo
+    # the non-finite point is no coordinate: the frame covers the rest
+    assert extent == [0.0, 1.0, 0.0, 1.0]
+
+
+def test_shared_geometry_mask_narrows_the_frame():
+    x = np.asarray([0.0, 1.0, 2.0, 3.0])
+    y = np.zeros(4)
+    mask = np.asarray([True, True, False, False])
+    geo = _shared_grid_geometry(x, y, 64, mask=mask)
+    extent, _nx, _ny = geo
+    assert extent[0] == 0.0 and extent[1] == 1.0
+
+
+def test_shared_geometry_no_points_is_none():
+    assert _shared_grid_geometry(np.array([np.nan]), np.array([0.0]), 64) \
+        is None
+
+
+def test_make_grid_geo_pins_the_raster():
+    x = np.arange(12, dtype=float) % 4
+    y = np.arange(12, dtype=float) // 4
+    z_short = np.arange(12, dtype=float)[:8]   # recorded: y only up to 1
+    geo = _shared_grid_geometry(x, y, 8)
+    pinned, pext = make_grid(x, y, z_short, geo=geo)
+    assert pinned.shape == (geo[2], geo[1])
+    assert np.isfinite(pinned).sum() == 8
+    # the pin keeps the full frame (y up to 2, the coordinate stream's
+    # extent); the derived grid shrinks to the recorded points - exactly
+    # the per-detector divergence the shared geometry prevents
+    assert pext == list(geo[0]) and pext[3] == 2.0
+    _own, oext = make_grid(x, y, z_short)
+    assert oext[3] == 1.0
+
+
+def test_make_grid_empty_stream_with_geo_keeps_the_frame():
+    x = np.arange(8, dtype=float)
+    y = np.zeros(8)
+    geo = _shared_grid_geometry(x, y, 8)
+    grid, extent = make_grid(x, y, np.array([]), geo=geo)
+    assert grid.shape == (geo[2], geo[1])
+    assert np.isnan(grid).all()
+    assert extent == list(geo[0])
 
 
 # --------------------------------------------------------------------------- #

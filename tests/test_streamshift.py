@@ -345,6 +345,63 @@ def test_shift_apply_blends_at_fractional_lag(tmp_path, monkeypatch):
     np.testing.assert_allclose(zi[:6], [4, 5, 6, 7, 8, 9])
 
 
+def _flat_dets(tmp_path, monkeypatch, nr=10, nc=12, trunc_det=None,
+               trunc_n=17):
+    """Flat (map-kind) scan: four SDDs at slightly different scales (the
+    combination is then sensitive to which detectors contributed). With
+    ``trunc_det``, that detector's file stops ``trunc_n`` points short of
+    the coordinate stream - an interrupted acquisition."""
+    dets = ["sdd1", "sdd2", "sdd3", "sdd4"]
+    x, y = _serpentine_xy(nr, nc)
+    monkeypatch.setattr(viewer, "get_xy", lambda info: (x, y))
+    monkeypatch.setattr(
+        viewer, "calibration_for",
+        lambda info: {d: {"profile": _FakeProfile(), "era": "current",
+                          "epoch": "test", "gain": 10.0, "offset": 0.0,
+                          "position": "test"} for d in dets})
+    order = _row_order(nr, nc, True)
+    vals = np.rint(_lagged_field(nr, nc, order, 0.0)).astype(np.uint32)
+    pat = np.ones(viewer.SDD_PIXELS)
+    pat[10:12] = 2.0
+    for i, d in enumerate(dets):
+        arr = np.rint(vals[:, None] * (1.0 + 0.3 * i)
+                      * pat[None, :]).astype(np.uint32)
+        if d == trunc_det:
+            arr = arr[:len(arr) - trunc_n]
+        arr.tofile(str(tmp_path / f"{d}_0.bin"))
+    return ScanInfo(path=str(tmp_path), kind="map", h5_file=None,
+                    completed_energies=[], detectors=dets)
+
+
+def test_composite_maps_survive_a_truncated_detector(tmp_path, monkeypatch):
+    # an interrupted scan left sdd2's file 17 points short of the
+    # coordinate stream (the real case: 135541_B1_19_320). The composite
+    # views must bin every detector on one shared raster: the full frame
+    # survives, the unrecorded tail is covered by the three detectors
+    # that did record, and no shape mismatch reaches numpy
+    d_full = tmp_path / "full"
+    d_trunc = tmp_path / "trunc"
+    d_full.mkdir()
+    d_trunc.mkdir()
+    info_full = _flat_dets(d_full, monkeypatch)
+    info_trunc = _flat_dets(d_trunc, monkeypatch, trunc_det="sdd2")
+    kw = dict(xrf_roi=(100.0, 110.0), bins=64)
+    out_f = viewer.get_composite_view_map(info_full, view="sum", **kw)
+    out_t = viewer.get_composite_view_map(info_trunc, view="sum", **kw)
+    # one shared raster: same frame for both scans
+    assert out_t["grid"].shape == out_f["grid"].shape
+    assert out_t["extent"] == out_f["extent"]
+    # no new blank cells: the three remaining detectors cover the tail
+    assert (np.isfinite(out_t["grid"]).sum()
+            >= np.isfinite(out_f["grid"]).sum())
+    # and the truncation is visible: sdd2's contribution is gone
+    # (the per-detector scales differ, so the means must differ)
+    assert not np.allclose(out_t["grid"], out_f["grid"])
+    # the unmix path (get_composite_map) shares the fix
+    out_u = viewer.get_composite_map(info_trunc, comp="xrf", **kw)
+    assert out_u["grid"].shape == out_t["grid"].shape
+
+
 def test_composite_summary_shift_per_detector(tmp_path, monkeypatch):
     info = _stack(tmp_path, monkeypatch, det=["sdd1", "sdd3"], lag=4.0)
     out = viewer.get_composite_summary(info, view="sum",

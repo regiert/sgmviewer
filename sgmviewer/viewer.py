@@ -1191,9 +1191,42 @@ def _grid_geometry(xa: np.ndarray, ya: np.ndarray, bins: int,
     return extent, nx, ny
 
 
+def _empty_grid(bins: int, geo=None):
+    """The all-NaN grid of a geometry-less or data-less product: the
+    shared ``geo`` raster when the caller pinned one (a family of
+    detector rasters that must line up), else the plain bins square."""
+    if geo is not None:
+        return (np.full((geo[2], geo[1]), np.nan, dtype=np.float32),
+                list(geo[0]))
+    return np.full((bins, bins), np.nan, dtype=np.float32), [0, 1, 0, 1]
+
+
+def _shared_grid_geometry(x: np.ndarray, y: np.ndarray, bins: int,
+                          step: float | None = None,
+                          mask=None):
+    """(extent, nx, ny) for a family of detector rasters that must share
+    one grid.
+
+    An interrupted scan can leave a detector's value stream shorter than
+    the coordinate stream: geometry derived from each stream's own finite
+    points would then differ per detector, and every cross-detector
+    combination (the unmix, the view combine, the amplitude sum) needs
+    one raster - shapes must line up before any per-pixel NaN handling
+    can. The shared geometry covers every point with a coordinate (and
+    inside ``mask`` when given); a cell no detector recorded stays NaN
+    and the combination's per-pixel NaN handling covers it."""
+    pts = np.isfinite(x) & np.isfinite(y)
+    if mask is not None:
+        pts &= mask
+    if not pts.any():
+        return None
+    return _grid_geometry(x[pts], y[pts], bins, step)
+
+
 def make_grid(x: np.ndarray, y: np.ndarray, z: np.ndarray,
               bins: int = 256, step: float | None = None,
               steps: tuple[float | None, float | None] | None = None,
+              geo=None,
               ) -> tuple[np.ndarray, list[float]]:
     """Histogram2d -> (ny, nx) float32, C-contiguous; extent [xmin,xmax,ymin,ymax].
 
@@ -1206,17 +1239,25 @@ def make_grid(x: np.ndarray, y: np.ndarray, z: np.ndarray,
     Value per bin is the *mean* of the points that fell into it (SGMBskyLive
     grid_data convention); bins with no valid points are NaN and are never
     filled or fabricated.
+
+    ``geo`` (a precomputed ``(extent, nx, ny)`` from :func:`_grid_geometry`)
+    pins the raster instead of deriving it from this stream's finite points
+    - the shared-geometry contract of a composite family (see
+    :func:`_shared_grid_geometry`); None keeps the derived behaviour.
     """
     bins = int(max(8, min(bins, MAX_GRID_BINS)))
     if not len(x) or not len(y) or not len(z):
-        return np.full((bins, bins), np.nan, dtype=np.float32), [0, 1, 0, 1]
+        return _empty_grid(bins, geo)
     n = min(len(x), len(y), len(z))
     xa, ya, za = x[:n], y[:n], z[:n]
     mask = np.isfinite(xa) & np.isfinite(ya) & np.isfinite(za)
     xa, ya, za = xa[mask], ya[mask], za[mask]
     if not len(xa):
-        return np.full((bins, bins), np.nan, dtype=np.float32), [0, 1, 0, 1]
-    extent, nx, ny = _grid_geometry(xa, ya, bins, step, steps)
+        return _empty_grid(bins, geo)
+    if geo is not None:
+        extent, nx, ny = geo
+    else:
+        extent, nx, ny = _grid_geometry(xa, ya, bins, step, steps)
     x0, y0 = extent[0], extent[2]
     flat = _bin_xy(xa, ya, x0, (extent[1] - x0) / nx, y0,
                    (extent[3] - y0) / ny, nx, ny)
@@ -4262,6 +4303,11 @@ def _combine_amp_grids(grids: list, qs: list) -> np.ndarray:
     the summed collection efficiency: F_hat = sum_d A_d / sum_d q_d.
     Pixels no detector contributed to stay NaN."""
     shape = grids[0].shape
+    for g in grids:
+        if tuple(np.shape(g)) != tuple(shape):
+            raise UnsupportedScan(
+                "detector rasters disagree on the grid shape - this "
+                "scan's detector streams cannot be combined on one frame")
     num = np.zeros(shape)
     den = np.zeros(shape)
     for g, q in zip(grids, qs):
@@ -4317,6 +4363,11 @@ def combine_view_grids(grids: list, view: str) -> np.ndarray:
             f"composite view must be one of {COMPOSITE_VIEWS}")
     if not grids:
         raise UnsupportedScan("no grids to combine")
+    shapes = {tuple(np.asarray(g).shape) for g in grids}
+    if len(shapes) != 1:
+        raise UnsupportedScan(
+            "detector rasters disagree on the grid shape - this scan's "
+            "detector streams cannot be combined on one frame")
     stack = np.stack([np.asarray(g, dtype=np.float64) for g in grids])
     allnan = ~np.isfinite(stack).any(axis=0)
     if view == "sum":
@@ -4383,6 +4434,11 @@ def get_composite_map(info: ScanInfo, ev: float | None = None,
     if map_roi and len(x):
         mask = ((x >= map_roi[0]) & (x <= map_roi[1]) &
                 (y >= map_roi[2]) & (y <= map_roi[3]))
+    # one raster for the whole family: an interrupted scan can leave a
+    # detector's stream shorter than the coordinate stream, and the
+    # unmix needs equal shapes - its per-pixel NaN handling then covers
+    # the unrecorded tail with the detectors that did record it
+    geo = _shared_grid_geometry(x, y, bins, info.step_mm, mask)
 
     grids, det_info, shifts = [], [], {}
     extent = [0, 1, 0, 1]
@@ -4412,7 +4468,7 @@ def get_composite_map(info: ScanInfo, ev: float | None = None,
         del arr
         if mask is not None:
             z = np.where(mask[:len(z)], z, np.nan)
-        grid, ext = make_grid(x, y, z, bins, step=info.step_mm)
+        grid, ext = make_grid(x, y, z, bins, step=info.step_mm, geo=geo)
         extent = ext
         grids.append({"q": q_w.get(det, 1.0), "r": r_w.get(det, 0.0),
                       "grid": grid.astype(np.float64)})
@@ -4518,6 +4574,9 @@ def get_composite_view_map(info: ScanInfo, view: str = "sum",
     if map_roi and len(x):
         mask = ((x >= map_roi[0]) & (x <= map_roi[1]) &
                 (y >= map_roi[2]) & (y <= map_roi[3]))
+    # one raster for the whole family (the unmix sibling's rationale:
+    # truncated detector streams must not desynchronise the shapes)
+    geo = _shared_grid_geometry(x, y, bins, info.step_mm, mask)
 
     grids, extent, det_info, shifts = [], [0, 1, 0, 1], [], {}
     for det in sdds:
@@ -4537,7 +4596,7 @@ def get_composite_view_map(info: ScanInfo, view: str = "sum",
                                           shift_offset, slip, ev=ev)
         if mask is not None:
             z = np.where(mask[:len(z)], z, np.nan)
-        grid, ext = make_grid(x, y, z, bins, step=info.step_mm)
+        grid, ext = make_grid(x, y, z, bins, step=info.step_mm, geo=geo)
         extent = ext
         grids.append(np.asarray(grid, dtype=np.float64))
         det_info.append({"det": det, "era": c.get("era"),
@@ -5800,6 +5859,15 @@ def get_composite_fit_map(info, line="O_Ka", ev=None, bins=256,
             raise UnsupportedScan("line fit not ready")
         raise UnsupportedScan(msgs[0] if msgs else "no fit results")
 
+    mask = None
+    if map_roi and len(x):
+        mask = ((x >= map_roi[0]) & (x <= map_roi[1]) &
+                (y >= map_roi[2]) & (y <= map_roi[3]))
+    # one raster for the whole family: detectors whose fit streams cover
+    # less of the scan (an interrupted acquisition) must not desynchronise
+    # the shapes the amplitude sum combines
+    geo = _shared_grid_geometry(x, y, bins, info.step_mm, mask)
+
     grids, qs, det_info, shifts = [], [], [], {}
     extent = [0, 1, 0, 1]
     ev_used = None
@@ -5808,11 +5876,9 @@ def get_composite_fit_map(info, line="O_Ka", ev=None, bins=256,
             z, shifts[det] = _shift_apply(info, det, z, fractional,
                                           shift_offset, slip,
                                           ev=res.get("ev"))
-        if map_roi and len(x):
-            mask = ((x >= map_roi[0]) & (x <= map_roi[1]) &
-                    (y >= map_roi[2]) & (y <= map_roi[3]))
+        if mask is not None:
             z = np.where(mask[:len(z)], z, np.nan)
-        grid, ext = make_grid(x, y, z, bins, step=info.step_mm)
+        grid, ext = make_grid(x, y, z, bins, step=info.step_mm, geo=geo)
         extent = ext
         ev_used = res["ev"]
         grids.append(np.asarray(grid, dtype=np.float64))
@@ -5880,6 +5946,11 @@ def get_fit_window_map(info, det, line="O_Ka", energy_roi=None, bins=256,
     if map_roi and len(x):
         mask = ((x >= map_roi[0]) & (x <= map_roi[1]) &
                 (y >= map_roi[2]) & (y <= map_roi[3]))
+    # one raster pinned for every energy's amplitude stream: a truncated
+    # recording would otherwise derive a different geometry per energy
+    # (the accumulation below needs equal shapes), and a composite of
+    # several detectors needs them equal across detectors too
+    geo = _shared_grid_geometry(x, y, bins, info.step_mm, mask)
     acc, extent, n_used = None, [0, 1, 0, 1], 0
     shift_info = None
     for ev in energies:
@@ -5894,7 +5965,7 @@ def get_fit_window_map(info, det, line="O_Ka", energy_roi=None, bins=256,
                                          shift_offset, slip, ev=ev)
         if mask is not None:
             z = np.where(mask[:len(z)], z, np.nan)
-        grid, ext = make_grid(x, y, z, bins, step=info.step_mm)
+        grid, ext = make_grid(x, y, z, bins, step=info.step_mm, geo=geo)
         extent = ext
         acc = grid.astype(np.float64) if acc is None else acc + grid
         n_used += 1
