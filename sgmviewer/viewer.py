@@ -3640,7 +3640,7 @@ def _xas_assemble(info, base, x, y, n_pts, cal, per_det_ch, xrf_roi, bins,
             shifted[det] = _streamshift.resample_stream(
                 summaries[det],
                 _slip_lag(info, rep["lag"], soff, slp,
-                          rep.get("step_x_mm")),
+                          rep.get("step_x_mm"), n=len(summaries[det])),
                 fractional=fractional)
         shift_report[det] = rep
 
@@ -3921,7 +3921,8 @@ def _clamp_slip(slip) -> float:
     return float(np.clip(s, -MAX_SLIP_MM, MAX_SLIP_MM))
 
 
-def _slip_lag(info, lag: float, off: float, slip, step_mm: float = 0.0):
+def _slip_lag(info, lag: float, off: float, slip, step_mm: float = 0.0,
+              n=None):
     """The correction lag for one resample: a scalar, or one value per
     stream sample when a slip is set.
 
@@ -3934,6 +3935,13 @@ def _slip_lag(info, lag: float, off: float, slip, step_mm: float = 0.0):
     measured lag is one scan-wide constant while the stage can slip during
     the scan - one edge of the image aligns and the other does not, and a
     nudge (a uniform offset) cannot fix both.
+
+    ``n`` is the length of the value stream being resampled. An interrupted
+    scan can leave a detector's file shorter than the coordinate stream:
+    the ramp is then built over the first ``n`` coordinates - streams are
+    in stream order, so those are exactly the positions the stream covers.
+    Coordinates *shorter* than the stream leave the tail without positions,
+    and the slip falls back to the plain scalar.
 
     slip = 0, a non-finite slip, a y range with no height (no raster), or
     an unknown/zero x step returns the plain scalar - every existing
@@ -3951,6 +3959,10 @@ def _slip_lag(info, lag: float, off: float, slip, step_mm: float = 0.0):
         return base          # no mm -> samples conversion: honest no-op
     s = s_mm / step          # the full bottom-vs-top difference, samples
     _x, y = get_xy(info)
+    if n is not None and len(y) != n:
+        if len(y) < n:
+            return base      # no coordinates for the tail: scalar lag only
+        y = y[:n]            # truncated stream: ramp the recorded part
     w = _streamshift.slip_weights(y)
     if not w.any():
         return base
@@ -4019,7 +4031,8 @@ def _shift_apply(info, det: str, z: np.ndarray, fractional: bool = False,
                offset=off, slip=slp, lag_applied=lag, lag_source=source)
     if rep.get("applied") and lag is not None:
         z = _streamshift.resample_stream(
-            z, _slip_lag(info, lag, off, slp, rep.get("step_x_mm")),
+            z, _slip_lag(info, lag, off, slp, rep.get("step_x_mm"),
+                         n=len(z)),
             fractional=fractional)
     return z, rep
 
@@ -6631,7 +6644,8 @@ def run_cluster(info, det, energy_roi=None, k=4, norm="shape",
             if shift_info.get("applied") and lag is not None:
                 lab = _streamshift.resample_stream(
                     np.asarray(rec["labels"], dtype=np.float64),
-                    _slip_lag(info, lag, soff, slp, rep.get("step_x_mm")),
+                    _slip_lag(info, lag, soff, slp, rep.get("step_x_mm"),
+                              n=len(rec["labels"])),
                     fractional=False)
                 grid, extent = _label_grid(
                     x, y, np.where(np.isfinite(lab), lab, -1.0), rec["k"],

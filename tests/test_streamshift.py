@@ -658,6 +658,31 @@ def test_slip_lag_ramp_orientation_and_clamp(tmp_path, monkeypatch):
     assert np.ndim(lag) == 0 and lag == pytest.approx(4.5)
 
 
+def test_slip_lag_truncated_stream_ramps_recorded_part(tmp_path, monkeypatch):
+    # an interrupted scan can leave a detector's value stream shorter than
+    # the coordinate stream (its file stops early): the ramp must be built
+    # over the recorded part - streams are in stream order - instead of
+    # failing the broadcast (the shape-mismatch 422 on such scans)
+    info = _stack(tmp_path, monkeypatch, nr=10, nc=12, lag=4.0)
+    x, y = viewer.get_xy(info)
+    n = len(y) - 17
+    lag = viewer._slip_lag(info, 4.0, 0.5, 0.01, step_mm=STEP, n=n)
+    np.testing.assert_allclose(lag, 4.5 + 0.5 * ss.slip_weights(y[:n]))
+    # the resample accepts the truncated ramp
+    out = ss.resample_stream(np.arange(n, dtype=float), lag,
+                             fractional=True)
+    assert out.shape == (n,) and np.isfinite(out).sum() > n // 2
+    # and the whole correction path runs on the short stream
+    z, _rep = viewer._shift_apply(info, "sdd3", np.arange(n, dtype=float),
+                                  fractional=True, slip=0.01)
+    assert z.shape == (n,)
+    # coordinates *shorter* than the stream: no ramp basis for the tail,
+    # so the slip honestly falls back to the plain scalar lag
+    lag = viewer._slip_lag(info, 4.0, 0.5, 0.01, step_mm=STEP,
+                           n=len(y) + 5)
+    assert np.ndim(lag) == 0 and lag == pytest.approx(4.5)
+
+
 def test_estimate_report_carries_slip_hint(tmp_path, monkeypatch):
     # the pooled report carries the drift suggestion (None or ~0 for a
     # constant-lag synthetic raster); the version bump v6 invalidates the
