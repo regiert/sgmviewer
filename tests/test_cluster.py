@@ -19,6 +19,17 @@ from sgmviewer import viewer, web
 from sgmviewer.viewer import ScanInfo
 
 
+def test_parse_extent_guard():
+    # the cluster overlay's display layout: empty = derive from the label
+    # stream, four increasing numbers = bin onto that layout, anything else
+    # is an honest 400 naming the parameter
+    assert web._parse_extent("") is None
+    assert web._parse_extent("-1,1,-1,1") == (-1.0, 1.0, -1.0, 1.0)
+    for bad in ("1,0,0,1", "0,1,1,0", "0,1,1", "0,1,1,1,1", "a,b,c,d"):
+        with pytest.raises(HTTPException):
+            web._parse_extent(bad)
+
+
 def _map_run(tmp_path, monkeypatch, X, n, k=2, d=8, **kw):
     """run_cluster on a synthetic map: features and geometry are injected;
     the cache stays in memory (the tmp path has no ``raw/`` ancestor, so

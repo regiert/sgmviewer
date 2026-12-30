@@ -65,10 +65,15 @@ async function runCluster(elbow) {
   // user's nudge offset and slip term
   const shiftQ = $("shiftChk").checked
     ? "&shift=1" + shiftOffQ() + slipQ() : "";
+  // the label grid is binned onto the layout of the map on screen: an
+  // interrupted recording covers only part of the coordinate stream while
+  // the raster on screen (e.g. the RGB composite) spans the full extent -
+  // sending S.extent keeps the overlay cell-aligned with it
+  const extQ = (!stack && S.extent) ? "&ext=" + S.extent.join(",") : "";
   const q = `det=${specDet()}&k=${k}` +
             `&norm=${encodeURIComponent($("clNorm").value)}` +
             (stack ? "" : `&d=${d}`) +
-            `${eroiQ()}${evQ}${shiftQ}${regionQ()}${elbow ? "&elbow=1" : ""}`;
+            `${eroiQ()}${evQ}${shiftQ}${extQ}${regionQ()}${elbow ? "&elbow=1" : ""}`;
   busy(elbow ? "computing inertia curve…" : "clustering…");
   pendingOn("cluster", elbow ? "computing inertia curve…" : "clustering…");
   try {

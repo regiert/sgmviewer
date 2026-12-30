@@ -1252,6 +1252,20 @@ def _parse_roi(s: str | None) -> tuple[float, float, float, float] | None:
         raise HTTPException(400, "mroi must be xmin,xmax,ymin,ymax")
 
 
+def _parse_extent(s: str | None) -> tuple[float, float, float, float] | None:
+    """Layout (x0, x1, y0, y1) of the map a cluster overlay lands on: an
+    interrupted recording covers only part of the coordinate stream while
+    the raster on screen (e.g. the RGB composite) spans the full extent -
+    binning the label grid onto the displayed layout keeps the overlay
+    cell-aligned, unrecorded cells stay unlabeled."""
+    if not s:
+        return None
+    r = _parse_roi(s)
+    if r[1] <= r[0] or r[3] <= r[2]:
+        raise HTTPException(400, "ext must be an increasing x0,x1,y0,y1")
+    return r
+
+
 def _parse_poly(s: str | None):
     """Lasso region: "x0,y0;x1,y1;..." -> tuple of (x, y) pairs (>=3)."""
     if not s:
@@ -3040,7 +3054,7 @@ def api_cluster(scan_id: int, det: str = "sdd3", eroi: str = "",
                 k: int = 4, norm: str = "shape", mroi: str = "",
                 mpoly: str = "", elbow: int = 0, kmax: int = 12,
                 ev: float = -1.0, d: int = 8, shift: int = 0,
-                soff: float = 0.0, slp: float = 0.0):
+                soff: float = 0.0, slp: float = 0.0, ext: str = ""):
     """k-means clustering of one detector's per-pixel emission behaviour.
     Stacks: excitation spectra (XRF-ROI intensity vs energy). Maps/surveys:
     the full per-pixel emission spectrum, PCA-reduced to ``d`` components
@@ -3050,7 +3064,10 @@ def api_cluster(scan_id: int, det: str = "sdd3", eroi: str = "",
     ``soff`` is the user's nudge in stream samples, added to the measured
     lag like on the intensity map, and ``slp`` is the drift term in mm of
     stage travel (the full bottom-vs-top nudge difference, ramped across
-    the raster height).
+    the raster height). ``ext`` is the displayed map's extent (x0,x1,y0,y1):
+    the label grid is binned onto that layout so the overlay stays
+    cell-aligned with whatever raster is on screen (an interrupted
+    recording covers only part of the coordinate stream).
     Returns the majority-vote label grid (base64 int8, row 0 = ymax), the
     cache token for ``cl=``/``ctok=`` on the spectrum endpoints,
     per-cluster centroids/counts and the inertia; ``elbow=1`` adds the
@@ -3080,7 +3097,8 @@ def api_cluster(scan_id: int, det: str = "sdd3", eroi: str = "",
                                   ev=None if ev < 0 else ev, d=d,
                                   shift=bool(shift),
                                   shift_offset=_soff(soff),
-                                  slip=_slp(slp))
+                                  slip=_slp(slp),
+                                  map_extent=_parse_extent(ext))
     except viewer.UnsupportedScan as exc:
         raise HTTPException(409, str(exc)) from exc
 

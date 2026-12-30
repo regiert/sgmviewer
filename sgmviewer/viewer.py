@@ -6526,12 +6526,18 @@ def _map_cluster_features(info, det, ev=None):
     return X, len(arr), ev_used, mt
 
 
-def _label_grid(x, y, labels, k, bins=MAX_GRID_BINS, step: float | None = None):
+def _label_grid(x, y, labels, k, bins=MAX_GRID_BINS, step: float | None = None,
+                extent=None):
     """Majority-vote cluster label per display cell, with the same layout
     rules as make_grid (so the overlay aligns with the map raster); -1 where
     no clustered point falls into the cell. The layout (extent, cell size)
     comes from ALL finite points - the clustered subset alone can be too
-    sparse to infer the measurement step."""
+    sparse to infer the measurement step. ``extent`` overrides the layout
+    with the displayed map's own (x0, x1, y0, y1): an interrupted recording
+    covers only part of the coordinate stream while the raster on screen
+    (e.g. the RGB composite) spans the full extent, and binning onto the
+    displayed layout keeps the overlay cell-aligned - cells the recording
+    never reached stay -1."""
     # the labels live on the value stream: an interrupted recording stops
     # short of the coordinate stream (see _region_mask) - bin the overlap
     n = min(len(x), len(y), len(labels))
@@ -6540,8 +6546,11 @@ def _label_grid(x, y, labels, k, bins=MAX_GRID_BINS, step: float | None = None):
     if not fin.any():
         return np.full((8, 8), -1, np.int8), [0, 1, 0, 1]
     xa, ya = x[fin], y[fin]
-    x0, x1 = float(xa.min()), float(xa.max())
-    y0, y1 = float(ya.min()), float(ya.max())
+    if extent is None:
+        x0, x1 = float(xa.min()), float(xa.max())
+        y0, y1 = float(ya.min()), float(ya.max())
+    else:
+        x0, x1, y0, y1 = (float(v) for v in extent)
     if x0 == x1:
         x1 = x0 + 1
     if y0 == y1:
@@ -6616,7 +6625,7 @@ def _stack_cluster_features(info, det, energy_roi):
 def run_cluster(info, det, energy_roi=None, k=4, norm="shape",
                 map_roi=None, map_poly=None, elbow=0, kmax=CLUSTER_KMAX,
                 ev=None, d=8, shift=False, shift_offset=0.0,
-                slip=0.0):
+                slip=0.0, map_extent=None):
     """Group pixels with similar emission behaviour of one detector:
 
     - stacks: per-pixel excitation spectra (XRF-ROI intensity vs energy,
@@ -6717,8 +6726,13 @@ def run_cluster(info, det, energy_roi=None, k=4, norm="shape",
                 os.replace(p + ".tmp.npz", p)
             except OSError:
                 pass                             # cache is best-effort
+    # the label grid follows the displayed map's layout when given: on an
+    # interrupted recording the label stream stops short of the coordinate
+    # stream, while the raster on screen (e.g. the RGB composite) spans the
+    # full extent - binning onto that extent keeps the overlay cell-aligned
     grid, extent = _label_grid(x, y, rec["labels"], rec["k"],
-                               step=getattr(info, "step_mm", None))
+                               step=getattr(info, "step_mm", None),
+                               extent=map_extent)
     # stream-shift correction: the intensity map the overlay replaces is
     # resampled along the acquisition stream, so the labels must follow the
     # same resample or the cluster boundaries sit off the sample edges.
@@ -6746,7 +6760,8 @@ def run_cluster(info, det, energy_roi=None, k=4, norm="shape",
                     fractional=False)
                 grid, extent = _label_grid(
                     x, y, np.where(np.isfinite(lab), lab, -1.0), rec["k"],
-                    step=getattr(info, "step_mm", None))
+                    step=getattr(info, "step_mm", None),
+                    extent=map_extent)
         except UnsupportedScan as exc:
             # a failed shift measurement must not lose the clustering result
             shift_info = {"applied": False, "note": str(exc)}

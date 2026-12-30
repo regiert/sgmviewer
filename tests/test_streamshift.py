@@ -15,6 +15,7 @@ saturation) refuse rather than under-correct, and the user's nudge offset
 resampling/estimation math itself is pinned in sgmcore's
 test_streamshift.py.
 """
+import base64
 import os
 
 import numpy as np
@@ -428,6 +429,41 @@ def test_region_paths_survive_a_truncated_detector(tmp_path, monkeypatch):
     assert int(m.sum()) == int((m & want).sum())
     spec = viewer.get_xrf_sum(info, "sdd2", map_roi=roi)
     assert spec["n"] == int(want.sum())
+
+
+def test_label_grid_pins_to_the_displayed_map_extent(tmp_path, monkeypatch):
+    # the RGB composite view over an interrupted scan: the map on screen
+    # spans the full coordinate extent while the truncated detector's label
+    # stream stops short. Binning the labels onto the displayed extent keeps
+    # the overlay cell-aligned with the composite - same cell size, the
+    # recorded rows keep their labels, the unrecorded tail stays unlabeled;
+    # without an extent the grid follows the recorded bbox as before
+    d = tmp_path / "trunc_extent"
+    d.mkdir()
+    info = _flat_dets(d, monkeypatch, trunc_det="sdd2")
+    x, y = viewer.get_xy(info)
+    full = (float(x.min()), float(x.max()), float(y.min()), float(y.max()))
+    out_def = viewer.run_cluster(info, "sdd2", k=4, d=8)
+    out_ext = viewer.run_cluster(info, "sdd2", k=4, d=8, map_extent=full)
+    g_def = np.frombuffer(base64.b64decode(out_def["grid"]),
+                          dtype=np.int8).reshape(out_def["gh"], out_def["gw"])
+    g_ext = np.frombuffer(base64.b64decode(out_ext["grid"]),
+                          dtype=np.int8).reshape(out_ext["gh"], out_ext["gw"])
+    assert out_ext["gw"] == out_def["gw"]      # same x extent and cell size
+    assert out_ext["gh"] > out_def["gh"]       # the composite is taller
+    assert out_ext["extent"] == pytest.approx(full)
+    # the recorded part forms one contiguous band at the bottom of the
+    # taller grid (row 0 = ymax, so the missing tail is on top); the ±1 row
+    # of slack is the row-phase rounding between the two extents - what
+    # matters is that the band meets the map raster binned on the SAME
+    # extent, cell for cell
+    tail = out_ext["gh"] - out_def["gh"]
+    labeled = (g_ext >= 0).any(axis=1)
+    first = int(np.argmax(labeled))
+    assert labeled[first:].all()
+    assert first in (tail - 1, tail, tail + 1)
+    assert (g_ext[-1] >= 0).any()   # the band reaches y0, where the
+                                    # recording starts
 
 
 def test_composite_summary_shift_per_detector(tmp_path, monkeypatch):
