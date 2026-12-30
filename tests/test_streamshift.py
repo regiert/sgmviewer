@@ -402,6 +402,34 @@ def test_composite_maps_survive_a_truncated_detector(tmp_path, monkeypatch):
     assert out_u["grid"].shape == out_t["grid"].shape
 
 
+def test_region_paths_survive_a_truncated_detector(tmp_path, monkeypatch):
+    # the interrupted scan's region paths: the region mask is coordinate
+    # length while the value stream is shorter, so clustering, the cluster
+    # mask and the region-restricted spectrum all have to live on the
+    # recorded part instead of crashing on the length mismatch
+    d = tmp_path / "trunc"
+    d.mkdir()
+    info = _flat_dets(d, monkeypatch, trunc_det="sdd2")
+    x, y = viewer.get_xy(info)
+    n_stream = len(x) - 17            # what _flat_dets leaves on disk
+    roi = (-1.0, 0.06, -1.0, 1.0)     # left half of the raster
+    want = (np.isfinite(x[:n_stream]) & np.isfinite(y[:n_stream]) &
+            (x[:n_stream] >= roi[0]) & (x[:n_stream] <= roi[1]) &
+            (y[:n_stream] >= roi[2]) & (y[:n_stream] <= roi[3]))
+    assert int(want.sum()) >= 4       # the region is worth clustering
+    out = viewer.run_cluster(info, "sdd2", k=4, d=8, map_roi=roi)
+    assert out["n_total"] == n_stream
+    # no region either: the label grid bins the recorded overlap
+    out_nr = viewer.run_cluster(info, "sdd2", k=4, d=8)
+    assert out_nr["n_total"] == n_stream
+    # the cluster mask and the region spectrum follow the same stream
+    m = viewer.cluster_point_mask(info, out["key"], [0], map_roi=roi)
+    assert len(m) == n_stream
+    assert int(m.sum()) == int((m & want).sum())
+    spec = viewer.get_xrf_sum(info, "sdd2", map_roi=roi)
+    assert spec["n"] == int(want.sum())
+
+
 def test_composite_summary_shift_per_detector(tmp_path, monkeypatch):
     info = _stack(tmp_path, monkeypatch, det=["sdd1", "sdd3"], lag=4.0)
     out = viewer.get_composite_summary(info, view="sum",

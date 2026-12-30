@@ -6264,6 +6264,22 @@ def _mask_for(x, y, map_roi=None, map_poly=None):
     return m
 
 
+def _region_mask(x, y, n, map_roi=None, map_poly=None, cluster_mask=None):
+    """Region/cluster mask over the first ``n`` coordinate points.
+
+    The coordinate stream and a detector's value stream disagree in length
+    whenever a recording was interrupted: the value file stops early (e.g.
+    135541_B1_19_320, sdd2 at 205228 of 251001 points). Masks are built on
+    the coordinates but select from the value stream, so every path that
+    indexes a stream truncates to the recorded part first - the points past
+    the last recorded sample have no data to mask or to sum."""
+    mask = _mask_for(x[:n], y[:n], map_roi, map_poly)
+    if cluster_mask is not None:
+        cm = np.asarray(cluster_mask)[:n]
+        mask = cm if mask is None else (mask & cm)
+    return mask
+
+
 def _stack_window_spectrum(info, det, energy_roi, map_roi=None,
                            map_poly=None, cluster_mask=None):
     """Pixel-summed detector spectrum over the completed excitation energies
@@ -6516,6 +6532,10 @@ def _label_grid(x, y, labels, k, bins=MAX_GRID_BINS, step: float | None = None):
     no clustered point falls into the cell. The layout (extent, cell size)
     comes from ALL finite points - the clustered subset alone can be too
     sparse to infer the measurement step."""
+    # the labels live on the value stream: an interrupted recording stops
+    # short of the coordinate stream (see _region_mask) - bin the overlap
+    n = min(len(x), len(y), len(labels))
+    x, y, labels = x[:n], y[:n], labels[:n]
     fin = np.isfinite(x) & np.isfinite(y)
     if not fin.any():
         return np.full((8, 8), -1, np.int8), [0, 1, 0, 1]
@@ -6646,6 +6666,12 @@ def run_cluster(info, det, energy_roi=None, k=4, norm="shape",
         # the cache token (which includes d) pins the exact feature space
         X, e = _cluster_pca(X, d)
         evr = [float(v) for v in e]
+    # an interrupted recording stops short of the coordinate stream: the
+    # features, the labels and the region mask all live on the recorded
+    # part - the unrecorded tail has no spectrum to cluster
+    n = min(int(n_pts), len(x), len(y))
+    x, y, X, valid = x[:n], y[:n], X[:n], valid[:n]
+    n_pts = n
     rmask = _mask_for(x, y, map_roi, map_poly)
     if rmask is not None:
         valid = valid & rmask
@@ -6768,7 +6794,11 @@ def cluster_point_mask(info, ctok, ids, map_roi=None, map_poly=None):
             labels = z["labels"]
     m = np.isin(labels, [int(i) for i in ids])
     x, y = get_xy(info)
-    r = _mask_for(x, y, map_roi, map_poly)
+    # the labels live on the value stream, the coordinates may run further
+    # on an interrupted scan (see _region_mask)
+    n = min(len(labels), len(x), len(y))
+    m = m[:n]
+    r = _region_mask(x, y, n, map_roi, map_poly)
     return m & r if r is not None else m
 
 
@@ -6858,14 +6888,13 @@ def get_fit_spectrum(info, det="sdd3", ev=None, lines=None, map_roi=None,
         # re-read the raster and sum only the region's points: that is
         # exactly "fit this region only" (skipped on the synthetic res,
         # which already carries the region-restricted sum)
-        x, y = get_xy(info)
-        mask = _mask_for(x, y, map_roi, map_poly)
-        if cluster_mask is not None:
-            mask = cluster_mask if mask is None else (mask & cluster_mask)
         arr = read_bin(res["src"],
                        XEOL_PIXELS if det.startswith("xeol") else SDD_PIXELS)
         if arr is None:
             raise UnsupportedScan("detector file unreadable for map region")
+        x, y = get_xy(info)
+        mask = _region_mask(x, y, min(len(arr), len(x), len(y)),
+                            map_roi, map_poly, cluster_mask)
         spec = (arr[mask].sum(axis=0, dtype=np.float64)
                 if mask.any() else np.zeros(len(spec)))
         n_used = int(mask.sum())
@@ -7053,9 +7082,10 @@ def get_xrf_sum(info, det="sdd3", ev=None, map_roi=None, map_poly=None,
     cal = calibration_for(info)[det]
     if map_roi or map_poly or cluster_mask is not None:
         x, y = get_xy(info)
-        mask = _mask_for(x, y, map_roi, map_poly)
-        if cluster_mask is not None:
-            mask = cluster_mask if mask is None else (mask & cluster_mask)
+        # the recorded part of the stream: an interrupted recording stops
+        # short of the coordinate stream (see _region_mask)
+        mask = _region_mask(x, y, min(len(arr), len(x), len(y)),
+                            map_roi, map_poly, cluster_mask)
         spec = (arr[mask].sum(axis=0, dtype=np.float64)
                 if mask.any() else np.zeros(arr.shape[1]))
         n_used = int(mask.sum())
