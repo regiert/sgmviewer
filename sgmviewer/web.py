@@ -4985,6 +4985,14 @@ def index():
                         headers={"Cache-Control": "no-store"})
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon_ico():
+    """Root fallback for address-bar / stale-tab requests; current pages
+    link /static/favicon.svg directly."""
+    return FileResponse(os.path.join(STATIC_DIR, "favicon.ico"),
+                        headers={"Cache-Control": "no-cache"})
+
+
 app.mount("/static", _RevalidateStatic(directory=STATIC_DIR), name="static")
 
 
